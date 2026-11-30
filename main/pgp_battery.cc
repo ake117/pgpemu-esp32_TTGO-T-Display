@@ -44,13 +44,44 @@ float pgp_battery_read_voltage(void)
 
 uint8_t pgp_battery_voltage_to_percent(float voltage)
 {
-    const float v_min = 3.30f;
-    const float v_max = 4.20f;
-    if (voltage <= v_min) {
-        return 0;
+    // 1S LiPo piecewise-linear discharge curve (voltage -> percent)
+    static const struct {
+        float voltage;
+        uint8_t percent;
+    } curve[] = {
+        {3.30f,   0},
+        {3.50f,   5},
+        {3.60f,  10},
+        {3.70f,  20},
+        {3.75f,  30},
+        {3.80f,  45},
+        {3.85f,  60},
+        {3.90f,  70},
+        {3.95f,  80},
+        {4.00f,  85},
+        {4.10f,  93},
+        {4.20f, 100},
+    };
+    const int points = sizeof(curve) / sizeof(curve[0]);
+
+    if (voltage != voltage) {
+        return 0; // NaN
     }
-    if (voltage >= v_max) {
-        return 100;
+    if (voltage <= curve[0].voltage) {
+        return 0; // includes -INFINITY
     }
-    return (uint8_t)(((voltage - v_min) / (v_max - v_min)) * 100.0f + 0.5f);
+    if (voltage >= curve[points - 1].voltage) {
+        return 100; // includes +INFINITY
+    }
+
+    for (int i = 0; i < points - 1; i++) {
+        if (voltage <= curve[i + 1].voltage) {
+            float span = curve[i + 1].voltage - curve[i].voltage;
+            float t = (voltage - curve[i].voltage) / span;
+            float percent = curve[i].percent +
+                t * (curve[i + 1].percent - curve[i].percent);
+            return (uint8_t)(percent + 0.5f);
+        }
+    }
+    return 100;
 }
