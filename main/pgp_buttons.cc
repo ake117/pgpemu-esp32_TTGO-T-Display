@@ -1,4 +1,25 @@
 #include "pgp_buttons.h"
+
+#include <stddef.h>
+
+void pgp_buttons_state_init(pgp_buttons_state_t *state)
+{
+    (void)state;
+}
+
+pgp_button_action_t pgp_buttons_process_edge(pgp_buttons_state_t *state,
+                                             pgp_button_id_t button,
+                                             int level,
+                                             uint32_t now_ms)
+{
+    (void)state;
+    (void)button;
+    (void)level;
+    (void)now_ms;
+    return PGP_BTN_ACTION_NONE;
+}
+
+#ifdef ESP_PLATFORM
 #include "pgp_ui.h"
 
 #include "freertos/FreeRTOS.h"
@@ -11,9 +32,6 @@
 #define GPIO_INPUT_IO_0         GPIO_NUM_0
 #define GPIO_INPUT_IO_1         GPIO_NUM_35
 #define ESP_INTR_FLAG_DEFAULT   0
-
-#define BUTTON_DEBOUNCE_MS      50
-#define BUTTON_LONG_PRESS_MS    800
 
 static xQueueHandle gpio_evt_queue = NULL;
 static pgp_manual_push_cb_t manual_push_callback = NULL;
@@ -32,54 +50,42 @@ static void button_control_task(void *arg)
 {
     (void)arg;
     uint32_t io_num;
-    TickType_t btn1_last_tick = 0;
-    TickType_t btn2_press_tick = 0;
-    bool btn2_pressed = false;
-    const TickType_t debounce_ticks = pdMS_TO_TICKS(BUTTON_DEBOUNCE_MS);
-    const TickType_t long_press_ticks = pdMS_TO_TICKS(BUTTON_LONG_PRESS_MS);
+    pgp_buttons_state_t btn_state;
+    pgp_buttons_state_init(&btn_state);
 
     for (;;) {
         if (xQueueReceive(gpio_evt_queue, &io_num, portMAX_DELAY)) {
-            TickType_t now = xTaskGetTickCount();
+            uint32_t now_ms = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
+            pgp_button_id_t btn_id;
+            int level;
 
             if (io_num == GPIO_INPUT_IO_0) {
-                int level = gpio_get_level(GPIO_INPUT_IO_0);
-                if ((now - btn1_last_tick) < debounce_ticks) {
-                    continue;
-                }
-                btn1_last_tick = now;
-                if (level == 0) {
-                    bool next_bckl = !pgp_ui_get_backlight();
-                    pgp_ui_set_backlight(next_bckl);
-                    ESP_LOGI(BTN_TAG, "Button 1: Backlight %s", next_bckl ? "ON" : "OFF");
-                    if (next_bckl) {
-                        pgp_ui_post_event(UI_EVT_REFRESH);
-                    }
-                }
+                btn_id = PGP_BTN_1;
+                level = gpio_get_level(GPIO_INPUT_IO_0);
             } else if (io_num == GPIO_INPUT_IO_1) {
-                int level = gpio_get_level(GPIO_INPUT_IO_1);
-                if (level == 0) {
-                    if (!btn2_pressed) {
-                        btn2_pressed = true;
-                        btn2_press_tick = now;
-                    }
-                } else if (btn2_pressed) {
-                    TickType_t held = now - btn2_press_tick;
-                    btn2_pressed = false;
-                    if (held < debounce_ticks) {
-                        continue;
-                    }
-                    if (held >= long_press_ticks) {
-                        bool next_mode = !pgp_ui_get_auto_catch();
-                        pgp_ui_set_auto_catch(next_mode);
-                        ESP_LOGI(BTN_TAG, "Button 2 (long): Mode -> %s", next_mode ? "AUTO" : "MANUAL");
-                        pgp_ui_post_event(UI_EVT_REFRESH);
-                    } else {
-                        ESP_LOGI(BTN_TAG, "Button 2 (short): Manual push button");
-                        if (manual_push_callback != NULL) {
-                            manual_push_callback();
-                        }
-                    }
+                btn_id = PGP_BTN_2;
+                level = gpio_get_level(GPIO_INPUT_IO_1);
+            } else {
+                continue;
+            }
+
+            pgp_button_action_t action = pgp_buttons_process_edge(&btn_state, btn_id, level, now_ms);
+            if (action == PGP_BTN_ACTION_TOGGLE_BACKLIGHT) {
+                bool next_bckl = !pgp_ui_get_backlight();
+                pgp_ui_set_backlight(next_bckl);
+                ESP_LOGI(BTN_TAG, "Button 1: Backlight %s", next_bckl ? "ON" : "OFF");
+                if (next_bckl) {
+                    pgp_ui_post_event(UI_EVT_REFRESH);
+                }
+            } else if (action == PGP_BTN_ACTION_TOGGLE_MODE) {
+                bool next_mode = !pgp_ui_get_auto_catch();
+                pgp_ui_set_auto_catch(next_mode);
+                ESP_LOGI(BTN_TAG, "Button 2 (long): Mode -> %s", next_mode ? "AUTO" : "MANUAL");
+                pgp_ui_post_event(UI_EVT_REFRESH);
+            } else if (action == PGP_BTN_ACTION_MANUAL_PUSH) {
+                ESP_LOGI(BTN_TAG, "Button 2 (short): Manual push button");
+                if (manual_push_callback != NULL) {
+                    manual_push_callback();
                 }
             }
         }
@@ -112,3 +118,4 @@ void pgp_buttons_init(pgp_manual_push_cb_t manual_push_cb)
     gpio_isr_handler_add(GPIO_INPUT_IO_0, gpio_isr_handler, (void *)GPIO_INPUT_IO_0);
     gpio_isr_handler_add(GPIO_INPUT_IO_1, gpio_isr_handler, (void *)GPIO_INPUT_IO_1);
 }
+#endif /* ESP_PLATFORM */
