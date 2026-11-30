@@ -10,12 +10,12 @@ BATTERY_TEST_OBJ ?= /tmp/pgpemu-battery-test.o
 
 .PHONY: test cert-test battery-test clean
 
-$(CERT_OUT): main/aes.c main/pgp_cert.c main/cert_test.c
-	$(CC) $(CFLAGS) main/aes.c main/pgp_cert.c main/cert_test.c -o $(CERT_OUT)
+$(CERT_OUT): main/aes.c main/pgp_cert.c tests/cert_test.c
+	$(CC) $(CFLAGS) main/aes.c main/pgp_cert.c tests/cert_test.c -o $(CERT_OUT)
 
-$(BATTERY_OUT): main/pgp_battery.cc main/battery_test.c
+$(BATTERY_OUT): main/pgp_battery.cc tests/battery_test.c
 	$(CXX) $(CXXFLAGS) -c main/pgp_battery.cc -o $(BATTERY_OBJ)
-	$(CC) $(CFLAGS) -c main/battery_test.c -o $(BATTERY_TEST_OBJ)
+	$(CC) $(CFLAGS) -c tests/battery_test.c -o $(BATTERY_TEST_OBJ)
 	$(CXX) $(BATTERY_OBJ) $(BATTERY_TEST_OBJ) -lm -o $(BATTERY_OUT)
 
 cert-test: $(CERT_OUT)
