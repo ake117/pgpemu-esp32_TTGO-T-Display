@@ -9,6 +9,17 @@
 
 #ifndef ESP_PLATFORM
 
+static int g_checks_run = 0;
+static int g_checks_failed = 0;
+
+#define CHECK(expr) do { \
+	g_checks_run++; \
+	if (!(expr)) { \
+		g_checks_failed++; \
+		fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #expr); \
+	} \
+} while (0)
+
 /* Deterministic test keys so unit tests run independently of main/secrets.c */
 uint8_t MAC[6] = {0x01, 0x02, 0x02, 0x03, 0x04, 0x05};
 uint8_t DEVICE_KEY[16] = {
@@ -81,7 +92,7 @@ void test_decrypt_chal_0(const uint8_t *indata)
 	pgp_aes_hash(&ctx, challenge->nonce, (uint8_t*)&main_data, 80, hash_1);
 
 	pgp_hexdump("Hash: ", hash_1, 16);
-	assert(memcmp(hash_1, enc_nonce, 16) == 0);
+	CHECK(memcmp(hash_1, enc_nonce, 16) == 0);
 
 	pgp_aes_setkey(&ctx, main_data.key);
 	pgp_aes_ctr(&ctx, main_data.nonce, main_data.encrypted_challenge, 16, the_challenge);
@@ -112,7 +123,7 @@ void test_decrypt_chal_next(const uint8_t *data, const uint8_t *key)
 
 	pgp_hexdump("Hash: ", hash_1, 16);
 
-	assert(memcmp(hash_1, enc_nonce, 16)==0);
+	CHECK(memcmp(hash_1, enc_nonce, 16) == 0);
 }
 
 
@@ -153,12 +164,12 @@ void test_generate_chal_1()
 	test_decrypt_chal_next((uint8_t*)&output, main_key);
 
 	uint8_t decrypted[16];
-	assert(pgp_decrypt_next((uint8_t*)&output, main_key, decrypted) == 1);
-	assert(decrypted[0] == 0xaa);
+	CHECK(pgp_decrypt_next((uint8_t*)&output, main_key, decrypted) == 1);
+	CHECK(decrypted[0] == 0xaa);
 
 	/* Tampering with ciphertext must fail hash check */
 	output.encrypted_challenge[0] ^= 0xff;
-	assert(pgp_decrypt_next((uint8_t*)&output, main_key, decrypted) == 0);
+	CHECK(pgp_decrypt_next((uint8_t*)&output, main_key, decrypted) == 0);
 }
 
 int test()
@@ -174,9 +185,9 @@ int test()
 
 int main(void)
 {
-	assert(sizeof(struct main_challenge_data)==80);
-	assert(sizeof(struct challenge_data)==378);
-	assert(sizeof(struct next_challenge)==52);
+	CHECK(sizeof(struct main_challenge_data) == 80);
+	CHECK(sizeof(struct challenge_data) == 378);
+	CHECK(sizeof(struct next_challenge) == 52);
 
 
 	const uint8_t expected[] = {0x1b, 0x77, 0xbc, 0x98, 0xad, 0x03, 0x54, 0x7e, 0x00, 0x49, 0xfa, 0x67, 0x5a, 0x10, 0x47, 0xd0};
@@ -187,9 +198,11 @@ int main(void)
 	uint8_t temp[16];
 	pgp_generate_reconnect_response(main_key, reconnect_challenge, temp);
 	pgp_hexdump("Reconnect ", temp, 16);
-	assert(memcmp(temp, expected, 16)==0);
+	CHECK(memcmp(temp, expected, 16) == 0);
 	
-	return test();
+	test();
+	printf("%d checks, %d failed\n", g_checks_run, g_checks_failed);
+	return g_checks_failed ? 1 : 0;
 }
 
 
