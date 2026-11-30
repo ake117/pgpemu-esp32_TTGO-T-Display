@@ -2,13 +2,19 @@ CC ?= gcc
 CXX ?= g++
 CFLAGS ?= -Wall -Wextra -Imain
 CXXFLAGS ?= -Wall -Wextra -Imain
+MOCK_INC ?= -Itests/mocks
 
 CERT_OUT ?= /tmp/pgpemu-cert-test
 BATTERY_OUT ?= /tmp/pgpemu-battery-test
 BATTERY_OBJ ?= /tmp/pgpemu-battery.o
 BATTERY_TEST_OBJ ?= /tmp/pgpemu-battery-test.o
+PROTOCOL_OUT ?= /tmp/pgpemu-protocol-test
+PROTOCOL_OBJ ?= /tmp/pgpemu-protocol.o
+PROTOCOL_CERT_OBJ ?= /tmp/pgpemu-protocol-cert.o
+PROTOCOL_AES_OBJ ?= /tmp/pgpemu-protocol-aes.o
+PROTOCOL_TEST_OBJ ?= /tmp/pgpemu-protocol-test.o
 
-.PHONY: test cert-test battery-test clean
+.PHONY: test cert-test battery-test protocol-test clean
 
 $(CERT_OUT): main/aes.c main/pgp_cert.c tests/cert_test.c
 	$(CC) $(CFLAGS) main/aes.c main/pgp_cert.c tests/cert_test.c -o $(CERT_OUT)
@@ -18,13 +24,22 @@ $(BATTERY_OUT): main/pgp_battery.cc tests/battery_test.c
 	$(CC) $(CFLAGS) -c tests/battery_test.c -o $(BATTERY_TEST_OBJ)
 	$(CXX) $(BATTERY_OBJ) $(BATTERY_TEST_OBJ) -lm -o $(BATTERY_OUT)
 
+$(PROTOCOL_OUT): main/aes.c main/pgp_cert.c main/pgp_protocol.cc tests/protocol_test.c tests/mocks/esp_gatts_api.h tests/mocks/esp_log.h
+	$(CC) $(CFLAGS) -c main/aes.c -o $(PROTOCOL_AES_OBJ)
+	$(CC) $(CFLAGS) -c main/pgp_cert.c -o $(PROTOCOL_CERT_OBJ)
+	$(CXX) $(CXXFLAGS) $(MOCK_INC) -c main/pgp_protocol.cc -o $(PROTOCOL_OBJ)
+	$(CC) $(CFLAGS) $(MOCK_INC) -c tests/protocol_test.c -o $(PROTOCOL_TEST_OBJ)
+	$(CXX) $(PROTOCOL_AES_OBJ) $(PROTOCOL_CERT_OBJ) $(PROTOCOL_OBJ) $(PROTOCOL_TEST_OBJ) -o $(PROTOCOL_OUT)
+
 cert-test: $(CERT_OUT)
 
 battery-test: $(BATTERY_OUT)
 
-test: $(CERT_OUT) $(BATTERY_OUT)
+protocol-test: $(PROTOCOL_OUT)
+
+test: $(CERT_OUT) $(BATTERY_OUT) $(PROTOCOL_OUT)
 	@total_checks=0; total_failed=0; status=0; \
-	for bin in $(CERT_OUT) $(BATTERY_OUT); do \
+	for bin in $(CERT_OUT) $(BATTERY_OUT) $(PROTOCOL_OUT); do \
 		out=$$($$bin); rc=$$?; \
 		printf '%s\n' "$$out"; \
 		if [ $$rc -ne 0 ]; then status=1; fi; \
@@ -42,4 +57,5 @@ test: $(CERT_OUT) $(BATTERY_OUT)
 	exit $$status
 
 clean:
-	rm -f $(CERT_OUT) $(BATTERY_OUT) $(BATTERY_OBJ) $(BATTERY_TEST_OBJ)
+	rm -f $(CERT_OUT) $(BATTERY_OUT) $(BATTERY_OBJ) $(BATTERY_TEST_OBJ) \
+	      $(PROTOCOL_OUT) $(PROTOCOL_OBJ) $(PROTOCOL_CERT_OBJ) $(PROTOCOL_AES_OBJ) $(PROTOCOL_TEST_OBJ)
