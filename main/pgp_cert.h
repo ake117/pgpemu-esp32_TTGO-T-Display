@@ -48,6 +48,7 @@ struct next_challenge {
 
 void pgp_hexdump(const char *msg, const uint8_t *data, int len);
 void pgp_aes_setkey(AES_Context *ctx, const uint8_t *key);
+void pgp_aes_free(AES_Context *ctx);
 
 void pgp_aes_hash(AES_Context *ctx,
 	      const uint8_t *nonce,
@@ -65,12 +66,6 @@ void pgp_encrypt_block(AES_Context *ctx,
 		   const uint8_t *nonce_iv,
 		   const uint8_t *nonce,
 		   uint8_t *output);
-
-void pgp_aes_ctr(AES_Context *ctx,
-	     const uint8_t *nonce,
-	     const uint8_t *data,
-	     int count,
-	     uint8_t *output);
 
 void pgp_generate_nonce(uint8_t *nonce);
 void pgp_generate_chal_0(const uint8_t *mac,

@@ -1,5 +1,16 @@
-set(SOURCES "pgp_cert.c" "pgpemu.cc" "pgp_display.cc" "pgp_utils.cc" "secrets.c" "pgp_images.c")
-if(EXISTS ../externals/ESP32_TFT_library)
+set(SOURCES
+    "pgp_battery.cc"
+    "pgp_buttons.cc"
+    "pgp_cert.c"
+    "pgp_display.cc"
+    "pgp_images.c"
+    "pgp_protocol.cc"
+    "pgp_ui.cc"
+    "pgpemu.cc"
+    "secrets.c"
+)
+
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../externals/ESP32_TFT_library")
   set(REQCOMP "bt" "tft")
 else()
   set(REQCOMP "bt")

@@ -16,7 +16,6 @@
 
 #include "pgp_display.h"
 #include "pgp_images.h"
-#include "pgp_utils.h"
 
 #define SPI_BUS TFT_HSPI_HOST
 
@@ -29,7 +28,7 @@ void pgp_display_init(void)
   TFT_PinsInit();
 
   spi_lobo_bus_config_t buscfg;
-  zero((uint8_t *)&buscfg, sizeof(spi_lobo_bus_config_t));
+  memset(&buscfg, 0, sizeof(spi_lobo_bus_config_t));
   buscfg.miso_io_num=PIN_NUM_MISO;                              // set SPI MISO pin
   buscfg.mosi_io_num=PIN_NUM_MOSI;                              // set SPI MOSI pin
   buscfg.sclk_io_num=PIN_NUM_CLK;                               // set SPI CLK pin
@@ -38,7 +37,7 @@ void pgp_display_init(void)
   buscfg.max_transfer_sz = 6*1024;
   
   spi_lobo_device_interface_config_t devcfg;
-  zero((uint8_t *)&devcfg,sizeof(spi_lobo_device_interface_config_t));
+  memset(&devcfg, 0, sizeof(spi_lobo_device_interface_config_t));
   devcfg.clock_speed_hz=8000000;                // Initial clock out at 8 MHz
   devcfg.mode=0;                                // SPI mode 0
   devcfg.spics_io_num=-1;                       // we will use external CS pin

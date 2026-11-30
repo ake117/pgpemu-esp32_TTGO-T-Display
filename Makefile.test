@@ -1,3 +1,16 @@
-cert-test: main/aes.c main/pgp-cert.c main/cert-test.c main/secrets.c 
-	   gcc -Wall -Imain main/aes.c main/pgp-cert.c main/cert-test.c main/secrets.c -o cert-test
-	   
+CC ?= gcc
+CFLAGS ?= -Wall -Wextra -Imain
+OUT ?= /tmp/pgpemu-cert-test
+
+.PHONY: test clean
+
+$(OUT): main/aes.c main/pgp_cert.c main/cert_test.c
+	$(CC) $(CFLAGS) main/aes.c main/pgp_cert.c main/cert_test.c -o $(OUT)
+
+cert-test: $(OUT)
+
+test: $(OUT)
+	$(OUT)
+
+clean:
+	rm -f $(OUT)

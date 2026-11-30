@@ -21,6 +21,11 @@ void pgp_aes_setkey(AES_Context *ctx, const uint8_t *key)
 	esp_aes_setkey(ctx, key, 128);
 }
 
+void pgp_aes_free(AES_Context *ctx)
+{
+	esp_aes_free(ctx);
+}
+
 #else
 
 #include <assert.h>
@@ -37,6 +42,11 @@ void pgp_aes_encrypt(AES_Context *ctx, const uint8_t *inp, uint8_t *out)
 void pgp_aes_setkey(AES_Context *ctx, const uint8_t *key)
 {
 	AES_init_ctx(ctx, key);	
+}
+
+void pgp_aes_free(AES_Context *ctx)
+{
+	(void)ctx;
 }
 
 
@@ -118,7 +128,7 @@ void init_nonce_ctr(const uint8_t *inp_nonce, uint8_t *nonce_ctr)
 }
 
 
-void encrypt_block(AES_Context *ctx,
+void pgp_encrypt_block(AES_Context *ctx,
 		   const uint8_t *nonce_iv,
 		   const uint8_t *nonce,
 		   uint8_t *output)
@@ -205,7 +215,8 @@ void pgp_generate_chal_0(const uint8_t *mac,
 	pgp_aes_ctr(&ctx, main_data.nonce, the_challenge, 16, 
 		main_data.encrypted_challenge);
 	pgp_aes_hash(&ctx, main_data.nonce, the_challenge, 16, tmp_hash);
-	encrypt_block(&ctx, tmp_hash, main_data.nonce, main_data.encrypted_hash);
+	pgp_encrypt_block(&ctx, tmp_hash, main_data.nonce, main_data.encrypted_hash);
+	pgp_aes_free(&ctx);
 	
 	//outer layer
 	memset(output->state, 0, 4);
@@ -215,9 +226,10 @@ void pgp_generate_chal_0(const uint8_t *mac,
 
 	pgp_aes_setkey(&ctx, DEVICE_KEY);
 	pgp_aes_hash(&ctx, output->nonce, (uint8_t *)&main_data, 80, tmp_hash);
-	encrypt_block(&ctx, tmp_hash, output->nonce, output->encrypted_hash);
+	pgp_encrypt_block(&ctx, tmp_hash, output->nonce, output->encrypted_hash);
 	pgp_aes_ctr(&ctx, output->nonce, (uint8_t *)&main_data, 80, 
 		output->encrypted_main_challenge);
+	pgp_aes_free(&ctx);
 	
 }
 
@@ -240,7 +252,8 @@ void pgp_generate_next_chal(const uint8_t *indata, const uint8_t *key, const uin
 	pgp_aes_ctr(&ctx, output->nonce, data, 16, output->encrypted_challenge);
 
 	pgp_aes_hash(&ctx, output->nonce, data, 16, tmp_hash);
-	encrypt_block(&ctx, tmp_hash, output->nonce, output->encrypted_hash);	
+	pgp_encrypt_block(&ctx, tmp_hash, output->nonce, output->encrypted_hash);
+	pgp_aes_free(&ctx);
 }
 
 
@@ -257,7 +270,7 @@ int pgp_decrypt_next(const uint8_t *data, const uint8_t *key, uint8_t *output)
 	
 	uint8_t enc_nonce[16];
 	memset(enc_nonce, 0, 16);	
-	encrypt_block(&ctx, chal->encrypted_hash, chal->nonce, enc_nonce);
+	pgp_encrypt_block(&ctx, chal->encrypted_hash, chal->nonce, enc_nonce);
 
 	pgp_hexdump("Enc nonce :", enc_nonce, 16);
 
@@ -267,6 +280,7 @@ int pgp_decrypt_next(const uint8_t *data, const uint8_t *key, uint8_t *output)
 	pgp_aes_hash(&ctx, chal->nonce, output, 16, hash_1);
 
 	pgp_hexdump("Hash: ", hash_1, 16);
+	pgp_aes_free(&ctx);
 	return memcmp(hash_1, enc_nonce, 16) == 0;
 }
 
@@ -278,6 +292,7 @@ void pgp_generate_reconnect_response(const uint8_t *key,
 	AES_Context ctx;
 	pgp_aes_setkey(&ctx, key);
 	pgp_aes_encrypt(&ctx, challenge, output);
+	pgp_aes_free(&ctx);
 	for (int i = 0; i < 16; i++) {
 		output[i] ^= challenge[i+16];
 	}

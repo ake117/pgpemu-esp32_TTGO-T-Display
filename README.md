@@ -1,8 +1,28 @@
-Clone from https://github.com/gameofyou/pgpemu
-Add simple display for key events on TFT
-- Connecting PGP with mobile phone
-- Standby 
-- Device connected
-- Catching pokemon
+# pgpemu-esp32 (TTGO T-Display)
 
-You need to change MAC Address, PGP Key and BLOB in main/secrets.c
+Cloned from https://github.com/gameofyou/pgpemu with TTGO T-Display TFT status UI, battery monitoring, and hardware button controls.
+
+## Features
+- Event-driven TFT status UI (`CONNECTED`, `ADVERTISING`, `DISCONNECTED`, `CONNECTING...`, `CATCHING...`)
+- Battery voltage & percentage readout (ADC1 CH6 / GPIO14 `ADC_EN`) + live BLE Battery Level Service updates
+- Hardware button controls (debounced):
+  - **Button 1 (GPIO0)**: Toggle TFT backlight ON/OFF
+  - **Button 2 (GPIO35) short press**: Manual Pokemon GO Plus button push
+  - **Button 2 (GPIO35) long press (>= 800 ms)**: Toggle `MODE: AUTO` / `MODE: MANUAL`
+
+## Setup & Build (ESP-IDF v4.0)
+1. Ensure the project folder path has **no spaces** (ESP-IDF v4.0 CMake/linker fails on spaces in paths).
+2. Configure your real `MAC`, `BLOB`, and `DEVICE_KEY` in `main/secrets.c` (see `main/secrets.c.example`) and remove the `#error` directive.
+3. Build & flash:
+   ```bash
+   source ~/esp/esp-idf/export.sh
+   idf.py menuconfig
+   idf.py build
+   idf.py flash monitor
+   ```
+
+## Host Crypto Unit Tests
+```bash
+make -f Makefile.test test
+make -f Makefile.test clean
+```
