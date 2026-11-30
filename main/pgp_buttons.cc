@@ -4,7 +4,13 @@
 
 void pgp_buttons_state_init(pgp_buttons_state_t *state)
 {
-    (void)state;
+    if (state == NULL) {
+        return;
+    }
+    state->btn1_last_ms = 0;
+    state->btn1_has_event = false;
+    state->btn2_press_ms = 0;
+    state->btn2_pressed = false;
 }
 
 pgp_button_action_t pgp_buttons_process_edge(pgp_buttons_state_t *state,
@@ -12,10 +18,43 @@ pgp_button_action_t pgp_buttons_process_edge(pgp_buttons_state_t *state,
                                              int level,
                                              uint32_t now_ms)
 {
-    (void)state;
-    (void)button;
-    (void)level;
-    (void)now_ms;
+    if (state == NULL) {
+        return PGP_BTN_ACTION_NONE;
+    }
+
+    if (button == PGP_BTN_1) {
+        if (state->btn1_has_event &&
+            (uint32_t)(now_ms - state->btn1_last_ms) < PGP_BTN_DEBOUNCE_MS) {
+            return PGP_BTN_ACTION_NONE;
+        }
+        state->btn1_last_ms = now_ms;
+        state->btn1_has_event = true;
+        return level == 0 ? PGP_BTN_ACTION_TOGGLE_BACKLIGHT : PGP_BTN_ACTION_NONE;
+    }
+
+    if (button == PGP_BTN_2) {
+        if (level == 0) {
+            if (!state->btn2_pressed) {
+                state->btn2_pressed = true;
+                state->btn2_press_ms = now_ms;
+            }
+            return PGP_BTN_ACTION_NONE;
+        }
+
+        if (!state->btn2_pressed) {
+            return PGP_BTN_ACTION_NONE;
+        }
+        state->btn2_pressed = false;
+        uint32_t held = (uint32_t)(now_ms - state->btn2_press_ms);
+        if (held < PGP_BTN_DEBOUNCE_MS) {
+            return PGP_BTN_ACTION_NONE;
+        }
+        if (held >= PGP_BTN_LONG_PRESS_MS) {
+            return PGP_BTN_ACTION_TOGGLE_MODE;
+        }
+        return PGP_BTN_ACTION_MANUAL_PUSH;
+    }
+
     return PGP_BTN_ACTION_NONE;
 }
 
