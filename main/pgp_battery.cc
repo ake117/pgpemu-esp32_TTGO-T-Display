@@ -1,5 +1,6 @@
 #include "pgp_battery.h"
 
+#ifdef ESP_PLATFORM
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "driver/adc.h"
@@ -39,6 +40,7 @@ float pgp_battery_read_voltage(void)
     // TTGO T-Display voltage divider (1/2) with ADC_ATTEN_DB_11 and 1.1V ref factor
     return (avg_raw / 4095.0f) * 2.0f * 3.3f * 1.1f;
 }
+#endif /* ESP_PLATFORM */
 
 uint8_t pgp_battery_voltage_to_percent(float voltage)
 {

@@ -1,16 +1,45 @@
 CC ?= gcc
+CXX ?= g++
 CFLAGS ?= -Wall -Wextra -Imain
-OUT ?= /tmp/pgpemu-cert-test
+CXXFLAGS ?= -Wall -Wextra -Imain
 
-.PHONY: test clean
+CERT_OUT ?= /tmp/pgpemu-cert-test
+BATTERY_OUT ?= /tmp/pgpemu-battery-test
+BATTERY_OBJ ?= /tmp/pgpemu-battery.o
+BATTERY_TEST_OBJ ?= /tmp/pgpemu-battery-test.o
 
-$(OUT): main/aes.c main/pgp_cert.c main/cert_test.c
-	$(CC) $(CFLAGS) main/aes.c main/pgp_cert.c main/cert_test.c -o $(OUT)
+.PHONY: test cert-test battery-test clean
 
-cert-test: $(OUT)
+$(CERT_OUT): main/aes.c main/pgp_cert.c main/cert_test.c
+	$(CC) $(CFLAGS) main/aes.c main/pgp_cert.c main/cert_test.c -o $(CERT_OUT)
 
-test: $(OUT)
-	$(OUT)
+$(BATTERY_OUT): main/pgp_battery.cc main/battery_test.c
+	$(CXX) $(CXXFLAGS) -c main/pgp_battery.cc -o $(BATTERY_OBJ)
+	$(CC) $(CFLAGS) -c main/battery_test.c -o $(BATTERY_TEST_OBJ)
+	$(CXX) $(BATTERY_OBJ) $(BATTERY_TEST_OBJ) -lm -o $(BATTERY_OUT)
+
+cert-test: $(CERT_OUT)
+
+battery-test: $(BATTERY_OUT)
+
+test: $(CERT_OUT) $(BATTERY_OUT)
+	@total_checks=0; total_failed=0; status=0; \
+	for bin in $(CERT_OUT) $(BATTERY_OUT); do \
+		out=$$($$bin); rc=$$?; \
+		printf '%s\n' "$$out"; \
+		if [ $$rc -ne 0 ]; then status=1; fi; \
+		summary=$$(printf '%s\n' "$$out" | grep -E '[0-9]+ checks?, [0-9]+ failed' | tail -n 1); \
+		if [ -n "$$summary" ]; then \
+			c=$$(printf '%s\n' "$$summary" | sed -E 's/^[^0-9]*([0-9]+) checks?, ([0-9]+) failed.*/\1/'); \
+			f=$$(printf '%s\n' "$$summary" | sed -E 's/^[^0-9]*([0-9]+) checks?, ([0-9]+) failed.*/\2/'); \
+			total_checks=$$((total_checks + c)); \
+			total_failed=$$((total_failed + f)); \
+		else \
+			status=1; \
+		fi; \
+	done; \
+	printf 'Total: %d checks, %d failed\n' "$$total_checks" "$$total_failed"; \
+	exit $$status
 
 clean:
-	rm -f $(OUT)
+	rm -f $(CERT_OUT) $(BATTERY_OUT) $(BATTERY_OBJ) $(BATTERY_TEST_OBJ)
