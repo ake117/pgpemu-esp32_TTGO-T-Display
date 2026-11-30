@@ -31,10 +31,16 @@ static void generate_first_challenge(void)
 
 void pgp_protocol_init(const uint8_t bt_mac[6])
 {
-    memcpy(proto_bt_mac, bt_mac, sizeof(proto_bt_mac));
+    if (bt_mac != NULL) {
+        memcpy(proto_bt_mac, bt_mac, sizeof(proto_bt_mac));
+    } else {
+        memset(proto_bt_mac, 0, sizeof(proto_bt_mac));
+    }
+    memset(session_key, 0, sizeof(session_key));
+    memset(reconnect_challenge, 0, sizeof(reconnect_challenge));
+    memset(pgp_cert_buffer, 0, sizeof(pgp_cert_buffer));
     cert_state = 0;
     has_reconnect_key = 0;
-    memset(pgp_cert_buffer, 0, sizeof(pgp_cert_buffer));
 }
 
 void pgp_protocol_reset(void)
@@ -80,6 +86,12 @@ void pgp_protocol_handle_write(esp_gatt_if_t gatts_if,
                                const uint8_t *data,
                                int datalen)
 {
+    if (data == NULL || datalen <= 0) {
+        ESP_LOGE(PROTO_TAG, "App sends invalid data=%p len=%d in state %d",
+                 (const void *)data, datalen, cert_state);
+        return;
+    }
+
     switch (cert_state) {
         case 0: {
             if (datalen == 20) {
