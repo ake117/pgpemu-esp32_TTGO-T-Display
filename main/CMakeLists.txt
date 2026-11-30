@@ -11,9 +11,9 @@ set(SOURCES
 )
 
 if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../externals/ESP32_TFT_library")
-  set(REQCOMP "bt" "tft")
+  set(REQCOMP "bt" "tft" "driver" "mbedtls" "nvs_flash" "esp_timer" "esp_adc")
 else()
-  set(REQCOMP "bt")
+  set(REQCOMP "bt" "driver" "mbedtls" "nvs_flash" "esp_timer" "esp_adc")
 endif()
 
 idf_component_register(SRCS ${SOURCES}

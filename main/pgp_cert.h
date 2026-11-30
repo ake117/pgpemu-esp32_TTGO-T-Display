@@ -8,8 +8,14 @@ extern "C" {
 #include <stdint.h>
 
 #ifdef ESP_PLATFORM
+#include "esp_idf_version.h"
+#include "esp_random.h"
 #include "esp_system.h"
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0)
+#include "aes/esp_aes.h"
+#else
 #include "esp32/aes.h"
+#endif
 
 #define AES_Context esp_aes_context
 #define GEN_RANDOM esp_random

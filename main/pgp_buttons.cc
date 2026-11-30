@@ -72,7 +72,7 @@ pgp_button_action_t pgp_buttons_process_edge(pgp_buttons_state_t *state,
 #define GPIO_INPUT_IO_1         GPIO_NUM_35
 #define ESP_INTR_FLAG_DEFAULT   0
 
-static xQueueHandle gpio_evt_queue = NULL;
+static QueueHandle_t gpio_evt_queue = NULL;
 static pgp_manual_push_cb_t manual_push_callback = NULL;
 
 static void IRAM_ATTR gpio_isr_handler(void *arg)

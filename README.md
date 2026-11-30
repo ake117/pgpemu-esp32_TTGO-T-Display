@@ -12,7 +12,7 @@ Cloned from https://github.com/gameofyou/pgpemu with TTGO T-Display TFT status U
 
 ## Setup & Build (ESP-IDF v4.0)
 1. Ensure the project folder path has **no spaces** (ESP-IDF v4.0 CMake/linker fails on spaces in paths).
-2. Configure your real `MAC`, `BLOB`, and `DEVICE_KEY` in `main/secrets.c` (see `main/secrets.c.example`) and remove the `#error` directive.
+2. Configure your real `MAC`, `BLOB`, and `DEVICE_KEY` in `main/secrets.c` (see `main/secrets.c.example`) and remove the `#error` directive. **Note:** `MAC`, `BLOB`, and `DEVICE_KEY` must be obtained from a genuine physical Pokémon GO Plus.
 3. Build & flash:
    ```bash
    source ~/esp/esp-idf/export.sh
@@ -20,6 +20,7 @@ Cloned from https://github.com/gameofyou/pgpemu with TTGO T-Display TFT status U
    idf.py build
    idf.py flash monitor
    ```
+4. In the Pokémon GO app, turn on **Adventure Sync** in order to successfully connect.
 
 ## Host Crypto Unit Tests
 ```bash

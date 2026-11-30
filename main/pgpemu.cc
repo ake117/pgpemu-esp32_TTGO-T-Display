@@ -7,6 +7,7 @@
 #include "freertos/queue.h"
 #include "driver/uart.h"
 #include "esp_system.h"
+#include "esp_mac.h"
 #include "esp_log.h"
 #include "nvs_flash.h"
 #include "esp_bt.h"
@@ -855,8 +856,7 @@ static void init_uart(void)
         .parity = UART_PARITY_DISABLE,
         .stop_bits = UART_STOP_BITS_1,
         .flow_ctrl = UART_HW_FLOWCTRL_DISABLE,
-        .rx_flow_ctrl_thresh = 0,
-        .use_ref_tick = 0
+        .rx_flow_ctrl_thresh = 0
     };
     uart_param_config(EX_UART_NUM, &uart_config);
     esp_log_level_set(UART_TAG, ESP_LOG_INFO);

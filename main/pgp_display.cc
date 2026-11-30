@@ -44,7 +44,7 @@ void pgp_display_init(void)
   devcfg.spics_ext_io_num=PIN_NUM_CS;           // external CS pin
   devcfg.flags=LB_SPI_DEVICE_HALFDUPLEX;        // ALWAYS SET  to HALF DUPLEX MODE!! for display spi
   
-  vTaskDelay(500 / portTICK_RATE_MS);
+  vTaskDelay(500 / portTICK_PERIOD_MS);
   ret=spi_lobo_bus_add_device(SPI_BUS, &buscfg, &devcfg, &spi);
   assert(ret==ESP_OK);
   printf("SPI: display device added to spi bus (%d)\r\n", SPI_BUS);
@@ -63,7 +63,7 @@ void pgp_display_init(void)
 	tft_fg = TFT_ORANGE;
 	//
 	// TFT_print("ESP32", 8, 47);
-	vTaskDelay(2500 / portTICK_RATE_MS);
+	vTaskDelay(2500 / portTICK_PERIOD_MS);
 	TFT_fillWindow(TFT_BLACK);
 
 }
