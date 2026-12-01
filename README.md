@@ -13,9 +13,15 @@ Cloned from https://github.com/gameofyou/pgpemu with TTGO T-Display TFT status U
 ## Setup & Build (ESP-IDF v4.0)
 1. Ensure the project folder path has **no spaces** (ESP-IDF v4.0 CMake/linker fails on spaces in paths).
 2. Configure your real `MAC`, `BLOB`, and `DEVICE_KEY` in `main/secrets.c` (see `main/secrets.c.example`) and remove the `#error` directive. **Note:** `MAC`, `BLOB`, and `DEVICE_KEY` must be obtained from a genuine physical Pokémon GO Plus.
-3. Build & flash:
+3. Build & flash from the **project root directory** (the folder containing `CMakeLists.txt`):
    ```bash
+   # Load ESP-IDF environment (from your ESP-IDF install path)
    source ~/esp/esp-idf/export.sh
+
+   # Navigate to the project root directory (where CMakeLists.txt is located)
+   cd /path/to/pgpemu-esp32_TTGO-T-Display_v2
+
+   # Configure, build, and flash from the project root
    idf.py menuconfig
    idf.py build
    idf.py flash monitor
