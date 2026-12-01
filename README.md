@@ -3,8 +3,8 @@
 Cloned from https://github.com/gameofyou/pgpemu with TTGO T-Display TFT status UI, battery monitoring, and hardware button controls.
 
 ## Features
-- Event-driven TFT status UI (`CONNECTED`, `ADVERTISING`, `DISCONNECTED`, `CONNECTING...`, `CATCHING...`)
-- Battery voltage & percentage readout (ADC1 CH6 / GPIO14 `ADC_EN`) + live BLE Battery Level Service updates
+- Event-driven TFT status UI with a top-left connection status circle (Red: `DISCONNECTED`, Orange: `ADVERTISING`, Green: `CONNECTED`) and separate activity text on the right (`DISCONNECTED`, `ADVERTISING`, `CONNECTED`, `CONNECTING...`, `CATCHING...`)
+- Battery voltage readout with a separate progress bar & percentage row (ADC1 CH6 / GPIO14 `ADC_EN`) + live BLE Battery Level Service updates
 - Hardware button controls (debounced):
   - **Button 1 (GPIO0)**: Toggle TFT backlight ON/OFF
   - **Button 2 (GPIO35) short press**: Manual Pokemon GO Plus button push

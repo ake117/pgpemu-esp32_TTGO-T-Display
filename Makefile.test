@@ -16,8 +16,11 @@ PROTOCOL_TEST_OBJ ?= /tmp/pgpemu-protocol-test.o
 BUTTONS_OUT ?= /tmp/pgpemu-buttons-test
 BUTTONS_OBJ ?= /tmp/pgpemu-buttons.o
 BUTTONS_TEST_OBJ ?= /tmp/pgpemu-buttons-test.o
+UI_OUT ?= /tmp/pgpemu-ui-test
+UI_OBJ ?= /tmp/pgpemu-ui.o
+UI_TEST_OBJ ?= /tmp/pgpemu-ui-test.o
 
-.PHONY: test cert-test battery-test protocol-test buttons-test clean
+.PHONY: test cert-test battery-test protocol-test buttons-test ui-test clean
 
 $(CERT_OUT): main/aes.c main/pgp_cert.c tests/cert_test.c
 	$(CC) $(CFLAGS) main/aes.c main/pgp_cert.c tests/cert_test.c -o $(CERT_OUT)
@@ -39,6 +42,11 @@ $(BUTTONS_OUT): main/pgp_buttons.cc tests/buttons_test.c
 	$(CC) $(CFLAGS) -c tests/buttons_test.c -o $(BUTTONS_TEST_OBJ)
 	$(CXX) $(BUTTONS_OBJ) $(BUTTONS_TEST_OBJ) -o $(BUTTONS_OUT)
 
+$(UI_OUT): main/pgp_ui.cc tests/ui_test.c
+	$(CXX) $(CXXFLAGS) -c main/pgp_ui.cc -o $(UI_OBJ)
+	$(CC) $(CFLAGS) -c tests/ui_test.c -o $(UI_TEST_OBJ)
+	$(CXX) $(UI_OBJ) $(UI_TEST_OBJ) -o $(UI_OUT)
+
 cert-test: $(CERT_OUT)
 
 battery-test: $(BATTERY_OUT)
@@ -47,9 +55,11 @@ protocol-test: $(PROTOCOL_OUT)
 
 buttons-test: $(BUTTONS_OUT)
 
-test: $(CERT_OUT) $(BATTERY_OUT) $(PROTOCOL_OUT) $(BUTTONS_OUT)
+ui-test: $(UI_OUT)
+
+test: $(CERT_OUT) $(BATTERY_OUT) $(PROTOCOL_OUT) $(BUTTONS_OUT) $(UI_OUT)
 	@total_checks=0; total_failed=0; status=0; \
-	for bin in $(CERT_OUT) $(BATTERY_OUT) $(PROTOCOL_OUT) $(BUTTONS_OUT); do \
+	for bin in $(CERT_OUT) $(BATTERY_OUT) $(PROTOCOL_OUT) $(BUTTONS_OUT) $(UI_OUT); do \
 		out=$$($$bin); rc=$$?; \
 		printf '%s\n' "$$out"; \
 		if [ $$rc -ne 0 ]; then status=1; fi; \
@@ -69,4 +79,5 @@ test: $(CERT_OUT) $(BATTERY_OUT) $(PROTOCOL_OUT) $(BUTTONS_OUT)
 clean:
 	rm -f $(CERT_OUT) $(BATTERY_OUT) $(BATTERY_OBJ) $(BATTERY_TEST_OBJ) \
 	      $(PROTOCOL_OUT) $(PROTOCOL_OBJ) $(PROTOCOL_CERT_OBJ) $(PROTOCOL_AES_OBJ) $(PROTOCOL_TEST_OBJ) \
-	      $(BUTTONS_OUT) $(BUTTONS_OBJ) $(BUTTONS_TEST_OBJ)
+	      $(BUTTONS_OUT) $(BUTTONS_OBJ) $(BUTTONS_TEST_OBJ) \
+	      $(UI_OUT) $(UI_OBJ) $(UI_TEST_OBJ)

@@ -1,4 +1,77 @@
 #include "pgp_ui.h"
+
+pgp_ui_color_t pgp_ui_connection_color(pgp_online_status_t status)
+{
+    switch (status) {
+        case PGP_STATUS_CONNECTED:
+            return PGP_UI_COLOR_GREEN;
+        case PGP_STATUS_ADV:
+            return PGP_UI_COLOR_ORANGE;
+        case PGP_STATUS_DISCONNECTED:
+        case PGP_STATUS_UNKNOWN:
+        default:
+            return PGP_UI_COLOR_RED;
+    }
+}
+
+pgp_ui_activity_t pgp_ui_idle_activity(pgp_online_status_t status)
+{
+    switch (status) {
+        case PGP_STATUS_CONNECTED:
+            return {"CONNECTED", PGP_UI_COLOR_GREEN};
+        case PGP_STATUS_ADV:
+            return {"ADVERTISING", PGP_UI_COLOR_ORANGE};
+        case PGP_STATUS_DISCONNECTED:
+        case PGP_STATUS_UNKNOWN:
+        default:
+            return {"DISCONNECTED", PGP_UI_COLOR_RED};
+    }
+}
+
+pgp_ui_activity_t pgp_ui_event_activity(pgp_ui_event_t evt,
+                                        uint8_t frame,
+                                        pgp_online_status_t status)
+{
+    switch (evt) {
+        case UI_EVT_CONNECTING:
+            if (frame == 0) {
+                return {"CONNECTING.", PGP_UI_COLOR_ORANGE};
+            }
+            if (frame == 1) {
+                return {"CONNECTING..", PGP_UI_COLOR_ORANGE};
+            }
+            return {"CONNECTING...", PGP_UI_COLOR_ORANGE};
+        case UI_EVT_CATCHING:
+            if (frame == 0) {
+                return {"CATCHING.", PGP_UI_COLOR_GREENYELLOW};
+            }
+            if (frame == 1) {
+                return {"CATCHING..", PGP_UI_COLOR_GREENYELLOW};
+            }
+            return {"CATCHING...", PGP_UI_COLOR_GREENYELLOW};
+        default:
+            return pgp_ui_idle_activity(status);
+    }
+}
+
+pgp_ui_color_t pgp_ui_battery_bar_color(uint8_t percent)
+{
+    if (percent <= 20) {
+        return PGP_UI_COLOR_RED;
+    }
+    if (percent <= 50) {
+        return PGP_UI_COLOR_ORANGE;
+    }
+    return PGP_UI_COLOR_GREEN;
+}
+
+uint16_t pgp_ui_battery_bar_fill_width(uint8_t percent)
+{
+    uint16_t clamped = (percent > 100) ? 100u : (uint16_t)percent;
+    return (uint16_t)((clamped * PGP_UI_BAT_BAR_INNER_W + 50u) / 100u);
+}
+
+#ifdef ESP_PLATFORM
 #include "pgp_battery.h"
 
 #include <stdio.h>
@@ -74,54 +147,113 @@ void pgp_ui_post_event(pgp_ui_event_t evt)
 }
 
 #ifdef CONFIG_TFT_PREDEFINED_DISPLAY_TYPE
-static void tft_draw_status_line(const char *text, decltype(tft_fg) color)
+static pgp_online_status_t rendered_conn_status = PGP_STATUS_UNKNOWN;
+
+static decltype(tft_fg) tft_color_from_ui(pgp_ui_color_t color)
 {
-    const int y = 5;
-    const int row_h = 24;
-    TFT_fillRect(0, y, tft_width, row_h, TFT_BLACK);
-    tft_fg = color;
-    TFT_print((char *)text, 5, y);
+    switch (color) {
+        case PGP_UI_COLOR_GREEN:
+            return TFT_GREEN;
+        case PGP_UI_COLOR_ORANGE:
+            return TFT_ORANGE;
+        case PGP_UI_COLOR_GREENYELLOW:
+            return TFT_GREENYELLOW;
+        case PGP_UI_COLOR_RED:
+        default:
+            return TFT_RED;
+    }
 }
 
-static void tft_draw_online_status(void)
+static void tft_draw_connection_status(void)
 {
-    switch (online_status) {
-        case PGP_STATUS_CONNECTED:
-            tft_draw_status_line("CONNECTED", TFT_GREEN);
-            break;
-        case PGP_STATUS_ADV:
-            tft_draw_status_line("ADVERTISING", TFT_ORANGE);
-            break;
-        case PGP_STATUS_DISCONNECTED:
-        default:
-            tft_draw_status_line("DISCONNECTED", TFT_RED);
-            break;
+    pgp_online_status_t status = online_status;
+    TFT_fillRect(PGP_UI_CONN_REGION_X, PGP_UI_STATUS_Y,
+                 PGP_UI_CONN_REGION_W, PGP_UI_ROW_H, TFT_BLACK);
+    TFT_fillCircle(PGP_UI_CONN_CIRCLE_X, PGP_UI_CONN_CIRCLE_Y,
+                   PGP_UI_CONN_CIRCLE_R,
+                   tft_color_from_ui(pgp_ui_connection_color(status)));
+    rendered_conn_status = status;
+}
+
+static void tft_draw_activity_status(pgp_ui_activity_t activity)
+{
+    int activity_w = tft_width - PGP_UI_ACTIVITY_REGION_X;
+    if (activity_w <= 0) {
+        return;
+    }
+    TFT_fillRect(PGP_UI_ACTIVITY_REGION_X, PGP_UI_STATUS_Y,
+                 activity_w, PGP_UI_ROW_H, TFT_BLACK);
+    tft_fg = tft_color_from_ui(activity.color);
+    TFT_print((char *)activity.text, PGP_UI_ACTIVITY_TEXT_X, PGP_UI_STATUS_Y);
+}
+
+static void tft_draw_idle_activity(void)
+{
+    tft_draw_activity_status(pgp_ui_idle_activity(online_status));
+}
+
+static void tft_animate_activity(pgp_ui_event_t evt)
+{
+    for (uint8_t frame = 0; frame < 3; frame++) {
+        if (!backlight_on) {
+            return;
+        }
+        tft_draw_activity_status(pgp_ui_event_activity(evt, frame, online_status));
+        vTaskDelay(pdMS_TO_TICKS(200));
+    }
+    if (backlight_on) {
+        if (online_status != rendered_conn_status) {
+            tft_draw_connection_status();
+        }
+        tft_draw_idle_activity();
     }
 }
 
 static void tft_draw_mode_line(void)
 {
-    const int y = 55;
-    const int row_h = 24;
-    TFT_fillRect(0, y, tft_width, row_h, TFT_BLACK);
+    TFT_fillRect(0, PGP_UI_MODE_Y, tft_width, PGP_UI_ROW_H, TFT_BLACK);
     if (auto_catch_enabled) {
         tft_fg = TFT_GREEN;
-        TFT_print((char *)"MODE: AUTO", 5, y);
+        TFT_print((char *)"MODE: AUTO", 5, PGP_UI_MODE_Y);
     } else {
         tft_fg = TFT_YELLOW;
-        TFT_print((char *)"MODE: MANUAL", 5, y);
+        TFT_print((char *)"MODE: MANUAL", 5, PGP_UI_MODE_Y);
     }
 }
 
 static void tft_draw_battery_line(float voltage, uint8_t percent)
 {
     char buffer[24];
-    const int vy = 105;
-    const int row_h = 24;
-    TFT_fillRect(0, vy, tft_width, row_h, TFT_BLACK);
-    tft_fg = (percent <= 20) ? TFT_RED : TFT_WHITE;
-    snprintf(buffer, sizeof(buffer), "BAT: %.2fv (%u%%)", voltage, percent);
-    TFT_print(buffer, 5, vy);
+    uint8_t clamped = (percent > 100) ? 100u : percent;
+    bool low_bat = (clamped <= 20);
+    auto text_color = low_bat ? TFT_RED : TFT_WHITE;
+    auto outline_color = low_bat ? TFT_RED : TFT_LIGHTGREY;
+
+    // Row 3: Battery voltage
+    TFT_fillRect(0, PGP_UI_BAT_VOLT_Y, tft_width, PGP_UI_ROW_H, TFT_BLACK);
+    tft_fg = text_color;
+    snprintf(buffer, sizeof(buffer), "BAT: %.2fv", voltage);
+    TFT_print(buffer, 5, PGP_UI_BAT_VOLT_Y);
+
+    // Row 4: Battery bar + percentage
+    TFT_fillRect(0, PGP_UI_BAT_BAR_ROW_Y, tft_width, PGP_UI_ROW_H, TFT_BLACK);
+    TFT_drawRect(PGP_UI_BAT_BAR_X, PGP_UI_BAT_BAR_Y,
+                 PGP_UI_BAT_BAR_W, PGP_UI_BAT_BAR_H, outline_color);
+    TFT_fillRect(PGP_UI_BAT_BAR_X + PGP_UI_BAT_BAR_W,
+                 PGP_UI_BAT_BAR_Y + (PGP_UI_BAT_BAR_H - PGP_UI_BAT_BAR_NUB_H) / 2,
+                 PGP_UI_BAT_BAR_NUB_W, PGP_UI_BAT_BAR_NUB_H, outline_color);
+
+    uint16_t fill_w = pgp_ui_battery_bar_fill_width(clamped);
+    if (fill_w > 0) {
+        TFT_fillRect(PGP_UI_BAT_BAR_X + PGP_UI_BAT_BAR_PAD,
+                     PGP_UI_BAT_BAR_Y + PGP_UI_BAT_BAR_PAD,
+                     fill_w, PGP_UI_BAT_BAR_INNER_H,
+                     tft_color_from_ui(pgp_ui_battery_bar_color(clamped)));
+    }
+
+    tft_fg = text_color;
+    snprintf(buffer, sizeof(buffer), "%u%%", (unsigned)clamped);
+    TFT_print(buffer, PGP_UI_BAT_PCT_X, PGP_UI_BAT_BAR_ROW_Y);
 }
 #endif
 
@@ -139,7 +271,8 @@ static void ui_task(void *pvParameters)
 
 #ifdef CONFIG_TFT_PREDEFINED_DISPLAY_TYPE
     if (backlight_on) {
-        tft_draw_online_status();
+        tft_draw_connection_status();
+        tft_draw_idle_activity();
         tft_draw_mode_line();
         tft_draw_battery_line(voltage, percent);
     }
@@ -155,32 +288,20 @@ static void ui_task(void *pvParameters)
             if (backlight_on) {
                 switch (evt) {
                     case UI_EVT_REFRESH:
-                        tft_draw_online_status();
+                        tft_draw_connection_status();
+                        tft_draw_idle_activity();
                         tft_draw_mode_line();
                         tft_draw_battery_line(voltage, percent);
                         break;
                     case UI_EVT_CONNECTED:
                     case UI_EVT_DISCONNECTED:
                     case UI_EVT_ADV:
-                        tft_draw_online_status();
+                        tft_draw_connection_status();
+                        tft_draw_idle_activity();
                         break;
                     case UI_EVT_CONNECTING:
-                        tft_draw_status_line("CONNECTING.", TFT_ORANGE);
-                        vTaskDelay(pdMS_TO_TICKS(200));
-                        tft_draw_status_line("CONNECTING..", TFT_ORANGE);
-                        vTaskDelay(pdMS_TO_TICKS(200));
-                        tft_draw_status_line("CONNECTING...", TFT_ORANGE);
-                        vTaskDelay(pdMS_TO_TICKS(200));
-                        tft_draw_online_status();
-                        break;
                     case UI_EVT_CATCHING:
-                        tft_draw_status_line("CATCHING.", TFT_GREENYELLOW);
-                        vTaskDelay(pdMS_TO_TICKS(200));
-                        tft_draw_status_line("CATCHING..", TFT_GREENYELLOW);
-                        vTaskDelay(pdMS_TO_TICKS(200));
-                        tft_draw_status_line("CATCHING...", TFT_GREENYELLOW);
-                        vTaskDelay(pdMS_TO_TICKS(200));
-                        tft_draw_online_status();
+                        tft_animate_activity(evt);
                         break;
                     default:
                         break;
@@ -230,3 +351,4 @@ void pgp_ui_start(void)
 {
     xTaskCreate(ui_task, "status_message", 3072, NULL, 3, NULL);
 }
+#endif /* ESP_PLATFORM */
