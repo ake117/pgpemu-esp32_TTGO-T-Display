@@ -53,6 +53,25 @@ int pgp_protocol_get_state(void)
     return cert_state;
 }
 
+bool pgp_protocol_is_paired(void)
+{
+    return cert_state == 6;
+}
+
+const char *pgp_protocol_state_name(int state)
+{
+    switch (state) {
+        case 0:  return "Waiting for initial app request";
+        case 1:  return "Verifying app challenge #1";
+        case 2:  return "Verifying app challenge #2";
+        case 3:  return "Waiting for reconnect request";
+        case 4:  return "Responding to reconnect challenge";
+        case 5:  return "Waiting for reconnect confirmation";
+        case 6:  return "Paired and ready";
+        default: return "Unknown pairing state";
+    }
+}
+
 void pgp_protocol_start_pairing(esp_gatt_if_t gatts_if,
                                 uint16_t conn_id,
                                 uint16_t sfida_to_central_handle,
@@ -87,8 +106,8 @@ void pgp_protocol_handle_write(esp_gatt_if_t gatts_if,
                                int datalen)
 {
     if (data == NULL || datalen <= 0) {
-        ESP_LOGE(PROTO_TAG, "App sends invalid data=%p len=%d in state %d",
-                 (const void *)data, datalen, cert_state);
+        ESP_LOGE(PROTO_TAG, "Pairing aborted: phone sent empty or invalid data (len=%d) during \"%s\"",
+                 datalen, pgp_protocol_state_name(cert_state));
         return;
     }
 
@@ -112,28 +131,29 @@ void pgp_protocol_handle_write(esp_gatt_if_t gatts_if,
                 esp_ble_gatts_send_indicate(gatts_if, conn_id, sfida_commands_handle,
                                             sizeof(notify_data), notify_data, false);
             } else {
-                ESP_LOGE(PROTO_TAG, "App sends incorrect len=%d in state 0", datalen);
+                ESP_LOGE(PROTO_TAG, "Pairing failed at initial step: expected 20 bytes from app, got %d", datalen);
             }
             break;
         }
         case 1: {
             if (datalen < (int)sizeof(struct next_challenge)) {
-                ESP_LOGE(PROTO_TAG, "App sends incorrect len=%d in state 1", datalen);
+                ESP_LOGE(PROTO_TAG, "Pairing failed at challenge #1: expected %d bytes from app, got %d",
+                         (int)sizeof(struct next_challenge), datalen);
                 break;
             }
-            ESP_LOGI(PROTO_TAG, "State 1 received: %d", datalen);
+            ESP_LOGI(PROTO_TAG, "Received app challenge #1 (%d bytes)", datalen);
             uint8_t temp[20];
             memset(temp, 0, sizeof(temp));
             if (!pgp_decrypt_next(data, session_key, temp + 4)) {
-                ESP_LOGE(PROTO_TAG, "State 1 challenge hash verification failed");
+                ESP_LOGE(PROTO_TAG, "Pairing failed: challenge #1 signature mismatch (check MAC, DEVICE_KEY, and BLOB in secrets.c)");
                 cert_state = 0;
                 break;
             }
             temp[0] = 0x02;
             uint8_t notify_data[4] = {0x02, 0x00, 0x00, 0x00};
 
-            ESP_LOGI(PROTO_TAG, "Sending response");
-            esp_log_buffer_hex(PROTO_TAG, temp, sizeof(temp));
+            ESP_LOGI(PROTO_TAG, "Sending pairing challenge #2 response");
+            ESP_LOG_BUFFER_HEX(PROTO_TAG, temp, sizeof(temp));
 
             memcpy(pgp_cert_buffer, temp, sizeof(temp));
             esp_ble_gatts_set_attr_value(sfida_to_central_handle, sizeof(temp), pgp_cert_buffer);
@@ -144,18 +164,19 @@ void pgp_protocol_handle_write(esp_gatt_if_t gatts_if,
         }
         case 2: {
             if (datalen < (int)sizeof(struct next_challenge)) {
-                ESP_LOGE(PROTO_TAG, "App sends incorrect len=%d in state 2", datalen);
+                ESP_LOGE(PROTO_TAG, "Pairing failed at challenge #2: expected %d bytes from app, got %d",
+                         (int)sizeof(struct next_challenge), datalen);
                 break;
             }
-            ESP_LOGI(PROTO_TAG, "State 2 received: %d", datalen);
+            ESP_LOGI(PROTO_TAG, "Received app challenge #2 (%d bytes)", datalen);
             uint8_t temp[20];
             memset(temp, 0, sizeof(temp));
             if (!pgp_decrypt_next(data, session_key, temp + 4)) {
-                ESP_LOGE(PROTO_TAG, "State 2 challenge hash verification failed");
+                ESP_LOGE(PROTO_TAG, "Pairing failed: challenge #2 signature mismatch (check MAC, DEVICE_KEY, and BLOB in secrets.c)");
                 cert_state = 0;
                 break;
             }
-            esp_log_buffer_hex(PROTO_TAG, temp, sizeof(temp));
+            ESP_LOG_BUFFER_HEX(PROTO_TAG, temp, sizeof(temp));
 
             has_reconnect_key = 1;
             pgp_generate_nonce(reconnect_challenge);
@@ -169,26 +190,26 @@ void pgp_protocol_handle_write(esp_gatt_if_t gatts_if,
         }
         case 3: {
             if (datalen == 20) {
-                esp_log_buffer_hex(PROTO_TAG, data, datalen);
+                ESP_LOG_BUFFER_HEX(PROTO_TAG, data, datalen);
                 uint8_t notify_data[4] = {0x04, 0x00, 0x01, 0x00};
                 esp_ble_gatts_send_indicate(gatts_if, conn_id, sfida_commands_handle,
                                             sizeof(notify_data), notify_data, false);
                 cert_state = 4;
             } else {
-                ESP_LOGE(PROTO_TAG, "App sends incorrect len=%d in state 3", datalen);
+                ESP_LOGE(PROTO_TAG, "Reconnect failed at start: expected 20 bytes from app, got %d", datalen);
             }
             break;
         }
         case 4: {
             if (datalen < 36) {
-                ESP_LOGE(PROTO_TAG, "App sends incorrect len=%d in state 4", datalen);
+                ESP_LOGE(PROTO_TAG, "Reconnect failed: expected 36-byte challenge from app, got %d", datalen);
                 break;
             }
             memset(pgp_cert_buffer, 0, 4);
             pgp_generate_reconnect_response(session_key, data + 4, pgp_cert_buffer + 4);
             pgp_cert_buffer[0] = 5;
 
-            esp_log_buffer_hex(PROTO_TAG, pgp_cert_buffer, 20);
+            ESP_LOG_BUFFER_HEX(PROTO_TAG, pgp_cert_buffer, 20);
 
             uint8_t notify_data[4] = {0x05, 0x00, 0x00, 0x00};
             esp_ble_gatts_set_attr_value(sfida_to_central_handle, 20, pgp_cert_buffer);
@@ -204,12 +225,13 @@ void pgp_protocol_handle_write(esp_gatt_if_t gatts_if,
                                             sizeof(notify_data), notify_data, false);
                 cert_state = 6;
             } else {
-                ESP_LOGE(PROTO_TAG, "App sends incorrect len=%d in state 5", datalen);
+                ESP_LOGE(PROTO_TAG, "Reconnect failed at confirmation: expected 5 bytes from app, got %d", datalen);
             }
             break;
         }
         default:
-            ESP_LOGE(PROTO_TAG, "Unhandled cert_state: %d", cert_state);
+            ESP_LOGW(PROTO_TAG, "Ignored unexpected pairing write during \"%s\" (state %d)",
+                     pgp_protocol_state_name(cert_state), cert_state);
             break;
     }
 }

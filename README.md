@@ -3,7 +3,7 @@
 Cloned from https://github.com/gameofyou/pgpemu with TTGO T-Display TFT status UI, battery monitoring, and hardware button controls.
 
 ## Features
-- Event-driven TFT status UI with a top-left connection status circle (Red: `DISCONNECTED`, Orange: `ADVERTISING`, Green: `CONNECTED`) and separate activity text on the right (`DISCONNECTED`, `ADVERTISING`, `CONNECTED`, `CONNECTING...`, `CATCHING...`)
+- Event-driven TFT status UI with a top-left connection status circle (Red: `DISCONNECTED`, Orange: `ADVERTISING`, Cyan: `CONNECTED` [BLE link up, awaiting pairing], Green: `PAIRED`) and separate activity text on the right (`DISCONNECTED`, `ADVERTISING`, `CONNECTED`, `PAIRED`, `CONNECTING...`, `CATCHING...`)
 - Battery voltage readout with a separate progress bar & percentage row (ADC1 CH6 / GPIO14 `ADC_EN`) + live BLE Battery Level Service updates
 - Hardware button controls (debounced):
   - **Button 1 (GPIO0)**: Toggle TFT backlight ON/OFF
@@ -16,10 +16,10 @@ Cloned from https://github.com/gameofyou/pgpemu with TTGO T-Display TFT status U
 3. Build & flash from the **project root directory** (the folder containing `CMakeLists.txt`):
    ```bash
    # Load ESP-IDF environment (from your ESP-IDF install path)
-   source ~/esp/esp-idf/export.sh
+   source ~/esp-idf/export.sh
 
    # Navigate to the project root directory (where CMakeLists.txt is located)
-   cd /path/to/pgpemu-esp32_TTGO-T-Display_v2
+   cd /path/to/pgpemu-esp32
 
    # Configure, build, and flash from the project root
    idf.py menuconfig
@@ -27,6 +27,7 @@ Cloned from https://github.com/gameofyou/pgpemu with TTGO T-Display TFT status U
    idf.py flash monitor
    ```
 4. In the Pokémon GO app, turn on **Adventure Sync** in order to successfully connect.
+5. **Android / MIUI pairing tip:** When pairing in-game, Android (especially Xiaomi/MIUI with fullscreen or Game Turbo) may place the `"Pairing request: Pokemon GO Plus"` prompt silently in the **top notification shade** instead of showing a modal popup. Pull down the notification bar and tap **Pair** within 30 seconds (before BLE SMP times out). If stale bonds cause repeated pairing timeouts, forget `Pokemon GO Plus` in your phone's Bluetooth settings and run `idf.py erase-flash flash monitor` to clear NVS on the ESP32.
 
 ## Host Crypto Unit Tests
 ```bash

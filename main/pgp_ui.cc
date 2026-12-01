@@ -3,8 +3,10 @@
 pgp_ui_color_t pgp_ui_connection_color(pgp_online_status_t status)
 {
     switch (status) {
-        case PGP_STATUS_CONNECTED:
+        case PGP_STATUS_PAIRED:
             return PGP_UI_COLOR_GREEN;
+        case PGP_STATUS_CONNECTED:
+            return PGP_UI_COLOR_CYAN;
         case PGP_STATUS_ADV:
             return PGP_UI_COLOR_ORANGE;
         case PGP_STATUS_DISCONNECTED:
@@ -17,8 +19,10 @@ pgp_ui_color_t pgp_ui_connection_color(pgp_online_status_t status)
 pgp_ui_activity_t pgp_ui_idle_activity(pgp_online_status_t status)
 {
     switch (status) {
+        case PGP_STATUS_PAIRED:
+            return {"PAIRED", PGP_UI_COLOR_GREEN};
         case PGP_STATUS_CONNECTED:
-            return {"CONNECTED", PGP_UI_COLOR_GREEN};
+            return {"CONNECTED", PGP_UI_COLOR_CYAN};
         case PGP_STATUS_ADV:
             return {"ADVERTISING", PGP_UI_COLOR_ORANGE};
         case PGP_STATUS_DISCONNECTED:
@@ -26,6 +30,11 @@ pgp_ui_activity_t pgp_ui_idle_activity(pgp_online_status_t status)
         default:
             return {"DISCONNECTED", PGP_UI_COLOR_RED};
     }
+}
+
+bool pgp_ui_is_connected(pgp_online_status_t status)
+{
+    return status == PGP_STATUS_CONNECTED || status == PGP_STATUS_PAIRED;
 }
 
 pgp_ui_activity_t pgp_ui_event_activity(pgp_ui_event_t evt,
@@ -154,6 +163,8 @@ static decltype(tft_fg) tft_color_from_ui(pgp_ui_color_t color)
     switch (color) {
         case PGP_UI_COLOR_GREEN:
             return TFT_GREEN;
+        case PGP_UI_COLOR_CYAN:
+            return TFT_CYAN;
         case PGP_UI_COLOR_ORANGE:
             return TFT_ORANGE;
         case PGP_UI_COLOR_GREENYELLOW:
@@ -294,6 +305,7 @@ static void ui_task(void *pvParameters)
                         tft_draw_battery_line(voltage, percent);
                         break;
                     case UI_EVT_CONNECTED:
+                    case UI_EVT_PAIRED:
                     case UI_EVT_DISCONNECTED:
                     case UI_EVT_ADV:
                         tft_draw_connection_status();

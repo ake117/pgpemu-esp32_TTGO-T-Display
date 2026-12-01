@@ -36,6 +36,7 @@ extern "C" {
 typedef enum pgp_online_status_t {
     PGP_STATUS_UNKNOWN,
     PGP_STATUS_CONNECTED,
+    PGP_STATUS_PAIRED,
     PGP_STATUS_DISCONNECTED,
     PGP_STATUS_ADV
 } pgp_online_status_t;
@@ -43,6 +44,7 @@ typedef enum pgp_online_status_t {
 typedef enum pgp_ui_event_t {
     UI_EVT_REFRESH,
     UI_EVT_CONNECTED,
+    UI_EVT_PAIRED,
     UI_EVT_DISCONNECTED,
     UI_EVT_ADV,
     UI_EVT_CONNECTING,
@@ -52,6 +54,7 @@ typedef enum pgp_ui_event_t {
 typedef enum pgp_ui_color_t {
     PGP_UI_COLOR_RED = 0,
     PGP_UI_COLOR_ORANGE,
+    PGP_UI_COLOR_CYAN,
     PGP_UI_COLOR_GREEN,
     PGP_UI_COLOR_GREENYELLOW
 } pgp_ui_color_t;
@@ -76,6 +79,7 @@ void pgp_ui_start(void);
 
 void pgp_ui_set_online_status(pgp_online_status_t status);
 pgp_online_status_t pgp_ui_get_online_status(void);
+bool pgp_ui_is_connected(pgp_online_status_t status);
 
 void pgp_ui_set_auto_catch(bool enabled);
 bool pgp_ui_get_auto_catch(void);

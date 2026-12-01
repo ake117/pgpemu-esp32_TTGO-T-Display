@@ -19,6 +19,7 @@
 #include "esp_gatt_common_api.h"
 
 #include "pgpemu.h"
+#include "pgp_ble_names.h"
 #include "pgp_battery.h"
 #include "pgp_buttons.h"
 #include "pgp_display.h"
@@ -65,6 +66,7 @@ static uint8_t mac[6];
 static uint8_t bt_mac[6];
 
 static volatile bool battery_notify_enabled = false;
+static volatile bool button_notify_enabled = false;
 static uint8_t battery_char_value[1] = {0x60};
 
 static QueueHandle_t button_queue = NULL;
@@ -326,7 +328,7 @@ static void on_battery_level_updated(uint8_t percent)
             battery_handle_table[IDX_CHAR_BATTERY_LEVEL_VAL],
             sizeof(battery_char_value),
             battery_char_value);
-        if (pgp_ui_get_online_status() == PGP_STATUS_CONNECTED &&
+        if (pgp_ui_is_connected(pgp_ui_get_online_status()) &&
             battery_notify_enabled &&
             prev != percent) {
             esp_ble_gatts_send_indicate(
@@ -365,9 +367,10 @@ static void gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param
             break;
         case ESP_GAP_BLE_ADV_START_COMPLETE_EVT:
             if (param->adv_start_cmpl.status != ESP_BT_STATUS_SUCCESS) {
-                ESP_LOGE(GATTS_TABLE_TAG, "advertising start failed");
+                ESP_LOGE(GATTS_TABLE_TAG, "Could not start Bluetooth advertising: %s",
+                         pgp_bt_status_name(param->adv_start_cmpl.status));
             } else {
-                ESP_LOGI(GATTS_TABLE_TAG, "advertising start successfully");
+                ESP_LOGI(GATTS_TABLE_TAG, "Bluetooth advertising started (ready for phone to connect)");
                 ESP_LOGI(GATTS_TABLE_TAG, "======================================================");
                 pgp_ui_set_online_status(PGP_STATUS_ADV);
                 pgp_ui_post_event(UI_EVT_ADV);
@@ -375,22 +378,48 @@ static void gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param
             break;
         case ESP_GAP_BLE_ADV_STOP_COMPLETE_EVT:
             if (param->adv_stop_cmpl.status != ESP_BT_STATUS_SUCCESS) {
-                ESP_LOGE(GATTS_TABLE_TAG, "Advertising stop failed");
+                ESP_LOGE(GATTS_TABLE_TAG, "Could not stop Bluetooth advertising: %s",
+                         pgp_bt_status_name(param->adv_stop_cmpl.status));
             } else {
-                ESP_LOGI(GATTS_TABLE_TAG, "Stop adv successfully");
+                ESP_LOGI(GATTS_TABLE_TAG, "Bluetooth advertising stopped");
             }
             break;
         case ESP_GAP_BLE_UPDATE_CONN_PARAMS_EVT:
-            ESP_LOGI(GATTS_TABLE_TAG,
-                     "update connection params status = %d, min_int = %d, max_int = %d, conn_int = %d, latency = %d, timeout = %d",
-                     param->update_conn_params.status,
-                     param->update_conn_params.min_int,
-                     param->update_conn_params.max_int,
-                     param->update_conn_params.conn_int,
-                     param->update_conn_params.latency,
-                     param->update_conn_params.timeout);
+            if (param->update_conn_params.status != ESP_BT_STATUS_SUCCESS) {
+                ESP_LOGW(GATTS_TABLE_TAG, "Bluetooth connection speed update failed: %s",
+                         pgp_bt_status_name(param->update_conn_params.status));
+            } else {
+                ESP_LOGI(GATTS_TABLE_TAG,
+                         "Bluetooth connection updated (interval=%.2f ms, latency=%d, timeout=%d ms)",
+                         param->update_conn_params.conn_int * 1.25f,
+                         param->update_conn_params.latency,
+                         param->update_conn_params.timeout * 10);
+            }
+            break;
+        case ESP_GAP_BLE_SEC_REQ_EVT:
+            ESP_LOGI(GATTS_TABLE_TAG, "Accepting Bluetooth security request from phone");
+            esp_ble_gap_security_rsp(param->ble_security.ble_req.bd_addr, true);
+            break;
+        case ESP_GAP_BLE_NC_REQ_EVT:
+            ESP_LOGI(GATTS_TABLE_TAG, "Confirming Bluetooth numeric comparison");
+            esp_ble_confirm_reply(param->ble_security.ble_req.bd_addr, true);
+            break;
+        case ESP_GAP_BLE_AUTH_CMPL_EVT:
+            if (param->ble_security.auth_cmpl.success) {
+                ESP_LOGI(GATTS_TABLE_TAG, "Bluetooth pairing succeeded (%s)",
+                         pgp_auth_mode_name(param->ble_security.auth_cmpl.auth_mode));
+            } else {
+                ESP_LOGE(GATTS_TABLE_TAG,
+                         "Bluetooth pairing failed: %s (clearing saved bond and closing connection)",
+                         pgp_auth_fail_reason_name(param->ble_security.auth_cmpl.fail_reason));
+                esp_ble_remove_bond_device(param->ble_security.auth_cmpl.bd_addr);
+                if (pgp_ui_is_connected(pgp_ui_get_online_status()) && last_if != 0) {
+                    esp_ble_gatts_close(last_if, last_conn_id);
+                }
+            }
             break;
         default:
+            ESP_LOGD(GATTS_TABLE_TAG, "Bluetooth GAP event: %s (%d)", pgp_gap_event_name(event), event);
             break;
     }
 }
@@ -411,7 +440,7 @@ static void pgp_prepare_write_event_env(esp_gatt_if_t gatts_if,
         env->prepare_buf = (uint8_t *)malloc(PREPARE_BUF_MAX_SIZE * sizeof(uint8_t));
         env->prepare_len = 0;
         if (env->prepare_buf == NULL) {
-            ESP_LOGE(GATTS_TABLE_TAG, "%s, Gatt_server prep no mem", __func__);
+            ESP_LOGE(GATTS_TABLE_TAG, "Out of memory while receiving a long Bluetooth message");
             status = ESP_GATT_NO_RESOURCES;
         }
     }
@@ -432,11 +461,12 @@ static void pgp_prepare_write_event_env(esp_gatt_if_t gatts_if,
             esp_err_t response_err = esp_ble_gatts_send_response(
                 gatts_if, param->write.conn_id, param->write.trans_id, status, gatt_rsp);
             if (response_err != ESP_OK) {
-                ESP_LOGE(GATTS_TABLE_TAG, "Send response error");
+                ESP_LOGE(GATTS_TABLE_TAG, "Failed to send Bluetooth write response: %s",
+                         esp_err_to_name(response_err));
             }
             free(gatt_rsp);
         } else {
-            ESP_LOGE(GATTS_TABLE_TAG, "%s, malloc failed", __func__);
+            ESP_LOGE(GATTS_TABLE_TAG, "Out of memory while preparing Bluetooth write response");
         }
     }
     if (status != ESP_GATT_OK) {
@@ -451,15 +481,15 @@ static void pgp_prepare_write_event_env(esp_gatt_if_t gatts_if,
 static void handle_led_notify_from_app(const uint8_t *buffer, int len)
 {
     if (buffer == NULL || len < 4) {
-        ESP_LOGE(GATTS_TABLE_TAG, "LED notify invalid length: %d", len);
+        ESP_LOGE(GATTS_TABLE_TAG, "Ignored incomplete LED/vibration command from app (%d bytes; expected at least 4)", len);
         return;
     }
     int number_of_patterns = buffer[3] & 0x1f;
     int priority = (buffer[3] >> 5) & 0x7;
     int max_patterns = (len - 4) / 3;
     if (number_of_patterns > max_patterns) {
-        ESP_LOGW(GATTS_TABLE_TAG, "LED pattern count %d exceeds buffer len %d, clamping to %d",
-                 number_of_patterns, len, max_patterns);
+        ESP_LOGW(GATTS_TABLE_TAG, "App requested %d LED patterns, but packet only contains %d; ignoring extra patterns",
+                 number_of_patterns, max_patterns);
         number_of_patterns = max_patterns;
     }
 
@@ -475,12 +505,32 @@ static void handle_led_notify_from_app(const uint8_t *buffer, int len)
 
     pgp_ui_post_event(UI_EVT_CATCHING);
     if (pgp_ui_get_auto_catch()) {
-        ESP_LOGI(GATTS_TABLE_TAG, "Sending push button");
+        ESP_LOGI(GATTS_TABLE_TAG, "Queueing auto-catch button press");
         if (button_queue != NULL && xQueueSend(button_queue, &number_of_patterns, 0) != pdTRUE) {
-            ESP_LOGW(GATTS_TABLE_TAG, "button_queue full, dropping auto push");
+            ESP_LOGW(GATTS_TABLE_TAG, "Skipped auto-catch press because the button queue is full");
         }
     } else {
         ESP_LOGI(GATTS_TABLE_TAG, "Manual mode active, waiting for user button press");
+    }
+}
+
+static void handle_protocol_write_and_notify(esp_gatt_if_t gatts_if,
+                                             uint16_t conn_id,
+                                             const uint8_t *data,
+                                             int datalen)
+{
+    pgp_protocol_handle_write(
+        gatts_if,
+        conn_id,
+        certificate_handle_table[IDX_CHAR_SFIDA_TO_CENTRAL_VAL],
+        certificate_handle_table[IDX_CHAR_SFIDA_COMMANDS_VAL],
+        data,
+        datalen);
+
+    if (pgp_protocol_is_paired() && pgp_ui_get_online_status() != PGP_STATUS_PAIRED) {
+        pgp_ui_set_online_status(PGP_STATUS_PAIRED);
+        pgp_ui_post_event(UI_EVT_PAIRED);
+        ESP_LOGI(GATTS_TABLE_TAG, "Device paired successfully");
     }
 }
 
@@ -489,15 +539,13 @@ static void pgp_exec_write_event_env(esp_gatt_if_t gatts_if,
                                      esp_ble_gatts_cb_param_t *param)
 {
     if (param->exec_write.exec_write_flag == ESP_GATT_PREP_WRITE_EXEC && env->prepare_buf) {
-        esp_log_buffer_hex(GATTS_TABLE_TAG, env->prepare_buf, env->prepare_len);
+        ESP_LOG_BUFFER_HEX(GATTS_TABLE_TAG, env->prepare_buf, env->prepare_len);
         ESP_LOGI(GATTS_TABLE_TAG, "WRITE EVT");
 
         if (certificate_handle_table[IDX_CHAR_CENTRAL_TO_SFIDA_VAL] == env->handle) {
-            pgp_protocol_handle_write(
+            handle_protocol_write_and_notify(
                 gatts_if,
                 param->exec_write.conn_id,
-                certificate_handle_table[IDX_CHAR_SFIDA_TO_CENTRAL_VAL],
-                certificate_handle_table[IDX_CHAR_SFIDA_COMMANDS_VAL],
                 env->prepare_buf,
                 env->prepare_len);
         } else if (led_button_handle_table[IDX_CHAR_LED_VAL] == env->handle) {
@@ -521,31 +569,31 @@ static void gatts_profile_event_handler(esp_gatts_cb_event_t event,
         case ESP_GATTS_REG_EVT: {
             esp_err_t ret = esp_ble_gap_set_device_name(PGP_DEVICE_NAME);
             if (ret) {
-                ESP_LOGE(GATTS_TABLE_TAG, "set device name failed, error code = %x", ret);
+                ESP_LOGE(GATTS_TABLE_TAG, "Failed to set Bluetooth device name: %s", esp_err_to_name(ret));
             }
             ret = esp_ble_gap_config_adv_data_raw(raw_adv_data, sizeof(raw_adv_data));
             if (ret) {
-                ESP_LOGE(GATTS_TABLE_TAG, "config raw adv data failed, error code = %x", ret);
+                ESP_LOGE(GATTS_TABLE_TAG, "Failed to configure advertising data: %s", esp_err_to_name(ret));
             }
             adv_config_done |= ADV_CONFIG_FLAG;
 
             ret = esp_ble_gap_config_scan_rsp_data_raw(raw_scan_rsp_data, sizeof(raw_scan_rsp_data));
             if (ret) {
-                ESP_LOGE(GATTS_TABLE_TAG, "config raw scan rsp data failed, error code = %x", ret);
+                ESP_LOGE(GATTS_TABLE_TAG, "Failed to configure scan response data: %s", esp_err_to_name(ret));
             }
             adv_config_done |= SCAN_RSP_CONFIG_FLAG;
 
             ret = esp_ble_gatts_create_attr_tab(gatt_db_battery, gatts_if, BATTERY_LAST_IDX, BATTERY_INST_ID);
             if (ret) {
-                ESP_LOGE(GATTS_TABLE_TAG, "create attr table for battery failed, error code = %x", ret);
+                ESP_LOGE(GATTS_TABLE_TAG, "Failed to create Battery service table: %s", esp_err_to_name(ret));
             }
             ret = esp_ble_gatts_create_attr_tab(gatt_db_led_button, gatts_if, LED_BUTTON_LAST_IDX, LED_BUTTON_INST_ID);
             if (ret) {
-                ESP_LOGE(GATTS_TABLE_TAG, "create attr table for led button failed, error code = %x", ret);
+                ESP_LOGE(GATTS_TABLE_TAG, "Failed to create LED/Button service table: %s", esp_err_to_name(ret));
             }
             ret = esp_ble_gatts_create_attr_tab(gatt_db_certificate, gatts_if, CERT_LAST_IDX, CERT_INST_ID);
             if (ret) {
-                ESP_LOGE(GATTS_TABLE_TAG, "create attr table for cert failed, error code = %x", ret);
+                ESP_LOGE(GATTS_TABLE_TAG, "Failed to create Certificate service table: %s", esp_err_to_name(ret));
             }
             break;
         }
@@ -553,68 +601,75 @@ static void gatts_profile_event_handler(esp_gatts_cb_event_t event,
             if (pgp_protocol_get_state() < 6) {
                 pgp_ui_post_event(UI_EVT_CONNECTING);
             }
-            ESP_LOGI(GATTS_TABLE_TAG, "ESP_GATTS_READ_EVT state=%d %s",
-                     pgp_protocol_get_state(), char_name_from_handle(param->read.handle));
+            ESP_LOGI(GATTS_TABLE_TAG, "Phone read %s (pairing: %s)",
+                     char_name_from_handle(param->read.handle),
+                     pgp_protocol_state_name(pgp_protocol_get_state()));
             if (pgp_protocol_get_state() == 1) {
                 ESP_LOGI(GATTS_TABLE_TAG, "DATA SENT TO APP");
-                esp_log_buffer_hex(GATTS_TABLE_TAG, pgp_cert_buffer, 52);
+                ESP_LOG_BUFFER_HEX(GATTS_TABLE_TAG, pgp_cert_buffer, 52);
             }
             break;
         case ESP_GATTS_WRITE_EVT:
             if (pgp_protocol_get_state() < 6) {
                 pgp_ui_post_event(UI_EVT_CONNECTING);
             }
-            ESP_LOGI(GATTS_TABLE_TAG, "ESP_GATTS_WRITE_EVT: %s", char_name_from_handle(param->write.handle));
+            ESP_LOGI(GATTS_TABLE_TAG, "Phone wrote %s", char_name_from_handle(param->write.handle));
             if (!param->write.is_prep) {
-                ESP_LOGI(GATTS_TABLE_TAG, "GATT_WRITE_EVT (state=%d), handle = %d, value len = %d",
-                         pgp_protocol_get_state(), param->write.handle, param->write.len);
-                esp_log_buffer_hex(GATTS_TABLE_TAG, param->write.value, param->write.len);
+                ESP_LOGI(GATTS_TABLE_TAG, "Write payload (%d bytes, pairing: %s)",
+                         param->write.len, pgp_protocol_state_name(pgp_protocol_get_state()));
+                ESP_LOG_BUFFER_HEX(GATTS_TABLE_TAG, param->write.value, param->write.len);
 
                 if (certificate_handle_table[IDX_CHAR_SFIDA_COMMANDS_CFG] == param->write.handle) {
                     if (param->write.len < 2 || param->write.value == NULL) {
-                        ESP_LOGE(GATTS_TABLE_TAG, "SFIDA_COMMANDS_CFG invalid write len=%d", param->write.len);
+                        ESP_LOGE(GATTS_TABLE_TAG, "Phone sent invalid pairing notification setting (%d bytes; expected 2)",
+                                 param->write.len);
                     } else {
                         uint16_t descr_value = param->write.value[1] << 8 | param->write.value[0];
                         if (descr_value == 0x0001) {
-                            ESP_LOGI(GATTS_TABLE_TAG, "start CERT PAIRING len = %d", param->write.len);
+                            ESP_LOGI(GATTS_TABLE_TAG, "Phone enabled pairing notifications; starting handshake");
                             pgp_protocol_start_pairing(
                                 gatts_if,
                                 param->write.conn_id,
                                 certificate_handle_table[IDX_CHAR_SFIDA_TO_CENTRAL_VAL],
                                 certificate_handle_table[IDX_CHAR_SFIDA_COMMANDS_VAL]);
                         } else if (descr_value == 0x0000) {
-                            ESP_LOGI(GATTS_TABLE_TAG, "notify disable");
+                            ESP_LOGI(GATTS_TABLE_TAG, "Phone disabled pairing notifications");
                         }
                     }
                 } else if (certificate_handle_table[IDX_CHAR_CENTRAL_TO_SFIDA_VAL] == param->write.handle) {
-                    ESP_LOGI(GATTS_TABLE_TAG, "Write CENTRAL TO SFIDA: state=%d len=%d",
-                             pgp_protocol_get_state(), param->write.len);
-                    pgp_protocol_handle_write(
+                    ESP_LOGI(GATTS_TABLE_TAG, "Processing pairing write (%d bytes, stage: %s)",
+                             param->write.len, pgp_protocol_state_name(pgp_protocol_get_state()));
+                    handle_protocol_write_and_notify(
                         gatts_if,
                         param->write.conn_id,
-                        certificate_handle_table[IDX_CHAR_SFIDA_TO_CENTRAL_VAL],
-                        certificate_handle_table[IDX_CHAR_SFIDA_COMMANDS_VAL],
                         param->write.value,
                         param->write.len);
                 } else if (led_button_handle_table[IDX_CHAR_LED_VAL] == param->write.handle) {
                     handle_led_notify_from_app(param->write.value, param->write.len);
+                } else if (led_button_handle_table[IDX_CHAR_BUTTON_CFG] == param->write.handle) {
+                    if (param->write.len >= 2 && param->write.value != NULL) {
+                        uint16_t descr_value = param->write.value[1] << 8 | param->write.value[0];
+                        button_notify_enabled = (descr_value == 0x0001);
+                        ESP_LOGI(GATTS_TABLE_TAG, "Button notifications %s", button_notify_enabled ? "enabled" : "disabled");
+                    }
                 } else if (battery_handle_table[IDX_CHAR_BATTERY_LEVEL_CFG] == param->write.handle) {
                     if (param->write.len >= 2 && param->write.value != NULL) {
                         uint16_t descr_value = param->write.value[1] << 8 | param->write.value[0];
                         battery_notify_enabled = (descr_value == 0x0001);
-                        ESP_LOGI(GATTS_TABLE_TAG, "Battery notify %s", battery_notify_enabled ? "enabled" : "disabled");
+                        ESP_LOGI(GATTS_TABLE_TAG, "Battery notifications %s", battery_notify_enabled ? "enabled" : "disabled");
                     }
                 } else {
-                    ESP_LOGE(GATTS_TABLE_TAG, "unhandled data: handle: %d", param->write.handle);
-                    for (int i = 0; i < CERT_LAST_IDX; i++) {
-                        ESP_LOGE(GATTS_TABLE_TAG, "handle: %d=%s",
-                                 certificate_handle_table[i],
-                                 char_name_from_handle(certificate_handle_table[i]));
-                    }
+                    ESP_LOGW(GATTS_TABLE_TAG, "Phone wrote to an unexpected characteristic: %s (handle=%d)",
+                             char_name_from_handle(param->write.handle), param->write.handle);
                 }
 
                 if (param->write.need_rsp) {
-                    esp_ble_gatts_send_response(gatts_if, param->write.conn_id, param->write.trans_id, ESP_GATT_OK, NULL);
+                    esp_err_t rsp_err = esp_ble_gatts_send_response(
+                        gatts_if, param->write.conn_id, param->write.trans_id, ESP_GATT_OK, NULL);
+                    if (rsp_err != ESP_OK) {
+                        ESP_LOGE(GATTS_TABLE_TAG, "Failed to acknowledge Bluetooth write: %s",
+                                 esp_err_to_name(rsp_err));
+                    }
                 }
             } else {
                 pgp_prepare_write_event_env(gatts_if, &prepare_write_env, param);
@@ -625,20 +680,32 @@ static void gatts_profile_event_handler(esp_gatts_cb_event_t event,
             pgp_exec_write_event_env(gatts_if, &prepare_write_env, param);
             break;
         case ESP_GATTS_MTU_EVT:
-            ESP_LOGI(GATTS_TABLE_TAG, "ESP_GATTS_MTU_EVT, MTU %d", param->mtu.mtu);
+            ESP_LOGI(GATTS_TABLE_TAG, "Bluetooth MTU set to %d bytes", param->mtu.mtu);
             break;
         case ESP_GATTS_CONF_EVT:
-            ESP_LOGI(GATTS_TABLE_TAG, "ESP_GATTS_CONF_EVT, status = %d", param->conf.status);
+            if (param->conf.status != ESP_GATT_OK) {
+                ESP_LOGW(GATTS_TABLE_TAG, "Phone did not confirm notification on %s: %s",
+                         char_name_from_handle(param->conf.handle),
+                         pgp_gatt_status_name(param->conf.status));
+            } else {
+                ESP_LOGD(GATTS_TABLE_TAG, "Notification confirmed on %s",
+                         char_name_from_handle(param->conf.handle));
+            }
             break;
         case ESP_GATTS_START_EVT:
-            ESP_LOGI(GATTS_TABLE_TAG, "SERVICE_START_EVT, status %d, service_handle %d",
-                     param->start.status, param->start.service_handle);
+            if (param->start.status != ESP_GATT_OK) {
+                ESP_LOGE(GATTS_TABLE_TAG, "Failed to start Bluetooth service (handle=%d): %s",
+                         param->start.service_handle,
+                         pgp_gatt_status_name(param->start.status));
+            } else {
+                ESP_LOGI(GATTS_TABLE_TAG, "Bluetooth service started (handle=%d)", param->start.service_handle);
+            }
             break;
         case ESP_GATTS_CONNECT_EVT: {
             pgp_ui_set_online_status(PGP_STATUS_CONNECTED);
             pgp_ui_post_event(UI_EVT_CONNECTED);
-            ESP_LOGI(GATTS_TABLE_TAG, "ESP_GATTS_CONNECT_EVT, conn_id = %d", param->connect.conn_id);
-            esp_log_buffer_hex(GATTS_TABLE_TAG, param->connect.remote_bda, 6);
+            ESP_LOGI(GATTS_TABLE_TAG, "Bluetooth connected (waiting for pairing, conn_id=%d)", param->connect.conn_id);
+            ESP_LOG_BUFFER_HEX(GATTS_TABLE_TAG, param->connect.remote_bda, 6);
             esp_ble_conn_update_params_t conn_params = {};
             memcpy(conn_params.bda, param->connect.remote_bda, sizeof(esp_bd_addr_t));
             conn_params.latency = 0;
@@ -648,14 +715,16 @@ static void gatts_profile_event_handler(esp_gatts_cb_event_t event,
             esp_ble_gap_update_conn_params(&conn_params);
             last_conn_id = param->connect.conn_id;
             last_if = gatts_if;
-            esp_ble_set_encryption(param->connect.remote_bda, ESP_BLE_SEC_ENCRYPT_MITM);
+            // Do not force peripheral-initiated SMP on connect; respond via ESP_GAP_BLE_SEC_REQ_EVT if the phone requests encryption.
             break;
         }
         case ESP_GATTS_DISCONNECT_EVT:
-            ESP_LOGI(GATTS_TABLE_TAG, "ESP_GATTS_DISCONNECT_EVT, reason = %d", param->disconnect.reason);
+            ESP_LOGI(GATTS_TABLE_TAG, "Phone disconnected: %s",
+                     pgp_gatt_conn_reason_name(param->disconnect.reason));
             pgp_ui_set_online_status(PGP_STATUS_DISCONNECTED);
             pgp_protocol_reset();
             battery_notify_enabled = false;
+            button_notify_enabled = false;
             if (button_queue != NULL) {
                 xQueueReset(button_queue);
             }
@@ -664,16 +733,19 @@ static void gatts_profile_event_handler(esp_gatts_cb_event_t event,
             break;
         case ESP_GATTS_CREAT_ATTR_TAB_EVT: {
             if (param->add_attr_tab.status != ESP_GATT_OK) {
-                ESP_LOGE(GATTS_TABLE_TAG, "create attribute table failed, error code=0x%x", param->add_attr_tab.status);
+                ESP_LOGE(GATTS_TABLE_TAG, "Failed to create Bluetooth service table: %s",
+                         pgp_gatt_status_name(param->add_attr_tab.status));
                 break;
             }
             int found = 0;
             if (param->add_attr_tab.svc_uuid.len == ESP_UUID_LEN_16 &&
                 param->add_attr_tab.svc_uuid.uuid.uuid16 == GATTS_SERVICE_UUID_BATTERY) {
                 memcpy(battery_handle_table, param->add_attr_tab.handles, sizeof(battery_handle_table));
-                esp_ble_gatts_start_service(battery_handle_table[IDX_BATTERY_SVC]);
-                ESP_LOGI(GATTS_TABLE_TAG, "create battery attribute table successfully, num_handle = %d",
-                         param->add_attr_tab.num_handle);
+                esp_err_t err = esp_ble_gatts_start_service(battery_handle_table[IDX_BATTERY_SVC]);
+                if (err != ESP_OK) {
+                    ESP_LOGE(GATTS_TABLE_TAG, "Failed to start Battery service: %s", esp_err_to_name(err));
+                }
+                ESP_LOGI(GATTS_TABLE_TAG, "Battery service ready (%d handles)", param->add_attr_tab.num_handle);
                 found = 1;
             }
             if (param->add_attr_tab.svc_uuid.len == ESP_UUID_LEN_128) {
@@ -681,38 +753,71 @@ static void gatts_profile_event_handler(esp_gatts_cb_event_t event,
                     memcpy(led_button_handle_table, param->add_attr_tab.handles, sizeof(led_button_handle_table));
                     esp_err_t err = esp_ble_gatts_start_service(led_button_handle_table[IDX_LED_BUTTON_SVC]);
                     if (err != ESP_OK) {
-                        ESP_LOGE(GATTS_TABLE_TAG, "failed starting service: %d", err);
+                        ESP_LOGE(GATTS_TABLE_TAG, "Failed to start LED/Button service: %s", esp_err_to_name(err));
                     }
-                    ESP_LOGI(GATTS_TABLE_TAG, "create led button attribute table successfully, num_handle = %d",
-                             param->add_attr_tab.num_handle);
+                    ESP_LOGI(GATTS_TABLE_TAG, "LED/Button service ready (%d handles)", param->add_attr_tab.num_handle);
                     found = 1;
                 }
                 if (memcmp(param->add_attr_tab.svc_uuid.uuid.uuid128, GATTS_SERVICE_UUID_CERTIFICATE, ESP_UUID_LEN_128) == 0) {
                     memcpy(certificate_handle_table, param->add_attr_tab.handles, sizeof(certificate_handle_table));
                     esp_err_t err = esp_ble_gatts_start_service(certificate_handle_table[IDX_CERT_SVC]);
                     if (err != ESP_OK) {
-                        ESP_LOGE(GATTS_TABLE_TAG, "failed starting service: %d", err);
+                        ESP_LOGE(GATTS_TABLE_TAG, "Failed to start Certificate service: %s", esp_err_to_name(err));
                     }
-                    ESP_LOGI(GATTS_TABLE_TAG, "create cert attribute table successfully, num_handle = %d",
-                             param->add_attr_tab.num_handle);
+                    ESP_LOGI(GATTS_TABLE_TAG, "Certificate service ready (%d handles)", param->add_attr_tab.num_handle);
                     found = 1;
                 }
             }
             if (!found) {
-                ESP_LOGE(GATTS_TABLE_TAG, "service not found");
+                ESP_LOGW(GATTS_TABLE_TAG, "Created an unrecognized Bluetooth service table");
             }
             break;
         }
+        case ESP_GATTS_SET_ATTR_VAL_EVT:
+            if (param->set_attr_val.status != ESP_GATT_OK) {
+                ESP_LOGE(GATTS_TABLE_TAG, "Failed to update characteristic %s: %s",
+                         char_name_from_handle(param->set_attr_val.attr_handle),
+                         pgp_gatt_status_name(param->set_attr_val.status));
+            } else {
+                ESP_LOGD(GATTS_TABLE_TAG, "Characteristic updated: %s",
+                         char_name_from_handle(param->set_attr_val.attr_handle));
+            }
+            break;
+        case ESP_GATTS_RESPONSE_EVT:
+            if (param->rsp.status != ESP_GATT_OK) {
+                ESP_LOGE(GATTS_TABLE_TAG, "Failed to send Bluetooth response for %s: %s",
+                         char_name_from_handle(param->rsp.handle),
+                         pgp_gatt_status_name(param->rsp.status));
+            } else {
+                ESP_LOGD(GATTS_TABLE_TAG, "Bluetooth response sent for %s",
+                         char_name_from_handle(param->rsp.handle));
+            }
+            break;
+        case ESP_GATTS_CONGEST_EVT:
+            if (param->congest.congested) {
+                ESP_LOGW(GATTS_TABLE_TAG, "Bluetooth link is busy (congested); notifications may be delayed");
+            } else {
+                ESP_LOGD(GATTS_TABLE_TAG, "Bluetooth link congestion cleared");
+            }
+            break;
+        case ESP_GATTS_SEND_SERVICE_CHANGE_EVT:
+            if (param->service_change.status != ESP_GATT_OK) {
+                ESP_LOGW(GATTS_TABLE_TAG, "Failed to notify phone of service change: %s",
+                         pgp_gatt_status_name(param->service_change.status));
+            }
+            break;
         case ESP_GATTS_STOP_EVT:
         case ESP_GATTS_OPEN_EVT:
         case ESP_GATTS_CANCEL_OPEN_EVT:
         case ESP_GATTS_CLOSE_EVT:
         case ESP_GATTS_LISTEN_EVT:
-        case ESP_GATTS_CONGEST_EVT:
         case ESP_GATTS_UNREG_EVT:
         case ESP_GATTS_DELETE_EVT:
+            ESP_LOGD(GATTS_TABLE_TAG, "Bluetooth GATT lifecycle event: %s", pgp_gatts_event_name(event));
+            break;
         default:
-            ESP_LOGE(GATTS_TABLE_TAG, "unhandled event: %d", event);
+            ESP_LOGW(GATTS_TABLE_TAG, "Ignored unexpected Bluetooth GATT event: %s (code=%d)",
+                     pgp_gatts_event_name(event), event);
             break;
     }
 }
@@ -725,8 +830,9 @@ static void gatts_event_handler(esp_gatts_cb_event_t event,
         if (param->reg.status == ESP_GATT_OK) {
             pgp_profile_tab[PROFILE_APP_IDX].gatts_if = gatts_if;
         } else {
-            ESP_LOGE(GATTS_TABLE_TAG, "reg app failed, app_id %04x, status %d",
-                     param->reg.app_id, param->reg.status);
+            ESP_LOGE(GATTS_TABLE_TAG, "Failed to register Bluetooth GATT app (id=0x%04x): %s",
+                     param->reg.app_id,
+                     pgp_gatt_status_name(param->reg.status));
             return;
         }
     }
@@ -746,32 +852,38 @@ static void auto_button_task(void *pvParameters)
     while (1) {
         int element;
         if (xQueueReceive(button_queue, &element, portMAX_DELAY)) {
-            if (pgp_ui_get_online_status() != PGP_STATUS_CONNECTED ||
+            if (!pgp_ui_is_connected(pgp_ui_get_online_status()) ||
                 led_button_handle_table[IDX_CHAR_BUTTON_VAL] == 0) {
-                ESP_LOGW("BUTTON", "[skip push button: not connected]");
+                ESP_LOGW("BUTTON", "Skipped button press: phone is not connected");
                 continue;
             }
             vTaskDelay(pdMS_TO_TICKS(AUTO_BTN_DELAY_MS));
-            if (pgp_ui_get_online_status() != PGP_STATUS_CONNECTED) {
+            if (!pgp_ui_is_connected(pgp_ui_get_online_status())) {
                 continue;
             }
-            ESP_LOGI("BUTTON", "[push button]");
+            ESP_LOGI("BUTTON", "Sending button press to phone");
             uint8_t press_data[2] = {0x03, 0xff};
-            esp_ble_gatts_send_indicate(last_if,
-                                        last_conn_id,
-                                        led_button_handle_table[IDX_CHAR_BUTTON_VAL],
-                                        sizeof(press_data), press_data, false);
+            esp_err_t err = esp_ble_gatts_send_indicate(last_if,
+                                                        last_conn_id,
+                                                        led_button_handle_table[IDX_CHAR_BUTTON_VAL],
+                                                        sizeof(press_data), press_data, false);
+            if (err != ESP_OK) {
+                ESP_LOGW("BUTTON", "Failed to send button press to phone: %s", esp_err_to_name(err));
+            }
 
             vTaskDelay(pdMS_TO_TICKS(AUTO_BTN_HOLD_MS));
-            if (pgp_ui_get_online_status() != PGP_STATUS_CONNECTED) {
+            if (!pgp_ui_is_connected(pgp_ui_get_online_status())) {
                 continue;
             }
-            ESP_LOGI("BUTTON", "[release button]");
+            ESP_LOGI("BUTTON", "Sending button release to phone");
             uint8_t release_data[2] = {0x00, 0x00};
-            esp_ble_gatts_send_indicate(last_if,
-                                        last_conn_id,
-                                        led_button_handle_table[IDX_CHAR_BUTTON_VAL],
-                                        sizeof(release_data), release_data, false);
+            err = esp_ble_gatts_send_indicate(last_if,
+                                              last_conn_id,
+                                              led_button_handle_table[IDX_CHAR_BUTTON_VAL],
+                                              sizeof(release_data), release_data, false);
+            if (err != ESP_OK) {
+                ESP_LOGW("BUTTON", "Failed to send button release to phone: %s", esp_err_to_name(err));
+            }
         }
     }
 }
@@ -782,7 +894,7 @@ static void uart_event_task(void *pvParameters)
     uart_event_t event;
     uint8_t *dtmp = (uint8_t *)malloc(RD_BUF_SIZE);
     if (dtmp == NULL) {
-        ESP_LOGE(UART_TAG, "Failed to allocate UART rx buffer");
+        ESP_LOGE(UART_TAG, "Out of memory while allocating serial receive buffer");
         vTaskDelete(NULL);
         return;
     }
@@ -790,28 +902,28 @@ static void uart_event_task(void *pvParameters)
     for (;;) {
         if (xQueueReceive(uart0_queue, (void *)&event, portMAX_DELAY)) {
             memset(dtmp, 0, RD_BUF_SIZE);
-            ESP_LOGI(UART_TAG, "uart[%d] event:", EX_UART_NUM);
             switch (event.type) {
                 case UART_DATA: {
-                    ESP_LOGI(UART_TAG, "[UART DATA]: %d", event.size);
+                    ESP_LOGD(UART_TAG, "Serial received %u bytes", (unsigned)event.size);
                     size_t read_len = event.size < RD_BUF_SIZE ? event.size : RD_BUF_SIZE;
                     if (read_len == 0) {
                         break;
                     }
                     uart_read_bytes(EX_UART_NUM, dtmp, read_len, portMAX_DELAY);
                     if (event.size > RD_BUF_SIZE) {
+                        ESP_LOGW(UART_TAG, "Serial input exceeded %d bytes; discarding extra data", RD_BUF_SIZE);
                         uart_flush_input(EX_UART_NUM);
                     }
                     uart_write_bytes(EX_UART_NUM, (const char *)dtmp, read_len);
                     if (dtmp[0] == 'q') {
-                        ESP_LOGI(UART_TAG, "[push button]");
+                        ESP_LOGI(UART_TAG, "Manual button press via serial");
                         uint8_t notify_data[2] = {0x03, 0xff};
                         esp_ble_gatts_send_indicate(last_if, last_conn_id,
                                                     led_button_handle_table[IDX_CHAR_BUTTON_VAL],
                                                     sizeof(notify_data), notify_data, false);
                     }
                     if (dtmp[0] == 'w') {
-                        ESP_LOGI(UART_TAG, "[unpush button]");
+                        ESP_LOGI(UART_TAG, "Manual button release via serial");
                         uint8_t notify_data[2] = {0x00, 0x00};
                         esp_ble_gatts_send_indicate(last_if, last_conn_id,
                                                     led_button_handle_table[IDX_CHAR_BUTTON_VAL],
@@ -820,26 +932,27 @@ static void uart_event_task(void *pvParameters)
                     break;
                 }
                 case UART_FIFO_OVF:
-                    ESP_LOGI(UART_TAG, "hw fifo overflow");
+                    ESP_LOGW(UART_TAG, "Serial hardware FIFO overflow; cleared input buffer");
                     uart_flush_input(EX_UART_NUM);
                     xQueueReset(uart0_queue);
                     break;
                 case UART_BUFFER_FULL:
-                    ESP_LOGI(UART_TAG, "ring buffer full");
+                    ESP_LOGW(UART_TAG, "Serial ring buffer full; cleared input buffer");
                     uart_flush_input(EX_UART_NUM);
                     xQueueReset(uart0_queue);
                     break;
                 case UART_BREAK:
-                    ESP_LOGI(UART_TAG, "uart rx break");
+                    ESP_LOGW(UART_TAG, "Serial break signal detected");
                     break;
                 case UART_PARITY_ERR:
-                    ESP_LOGI(UART_TAG, "uart parity error");
+                    ESP_LOGW(UART_TAG, "Serial parity error");
                     break;
                 case UART_FRAME_ERR:
-                    ESP_LOGI(UART_TAG, "uart frame error");
+                    ESP_LOGW(UART_TAG, "Serial framing error");
                     break;
                 default:
-                    ESP_LOGI(UART_TAG, "uart event type: %d", event.type);
+                    ESP_LOGD(UART_TAG, "Serial event: %s (%d)",
+                             pgp_uart_event_name(event.type), event.type);
                     break;
             }
         }
@@ -850,14 +963,13 @@ static void uart_event_task(void *pvParameters)
 
 static void init_uart(void)
 {
-    uart_config_t uart_config = {
-        .baud_rate = 115200,
-        .data_bits = UART_DATA_8_BITS,
-        .parity = UART_PARITY_DISABLE,
-        .stop_bits = UART_STOP_BITS_1,
-        .flow_ctrl = UART_HW_FLOWCTRL_DISABLE,
-        .rx_flow_ctrl_thresh = 0
-    };
+    uart_config_t uart_config = {};
+    uart_config.baud_rate = 115200;
+    uart_config.data_bits = UART_DATA_8_BITS;
+    uart_config.parity = UART_PARITY_DISABLE;
+    uart_config.stop_bits = UART_STOP_BITS_1;
+    uart_config.flow_ctrl = UART_HW_FLOWCTRL_DISABLE;
+    uart_config.rx_flow_ctrl_thresh = 0;
     uart_param_config(EX_UART_NUM, &uart_config);
     esp_log_level_set(UART_TAG, ESP_LOG_INFO);
     uart_set_pin(EX_UART_NUM, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
@@ -882,7 +994,7 @@ static void init_base_mac(void)
 
     esp_err_t ret = esp_base_mac_addr_set(mac);
     if (ret != ESP_OK) {
-        ESP_LOGE(GATTS_TABLE_TAG, "esp_base_mac_addr_set failed: %s", esp_err_to_name(ret));
+        ESP_LOGE(GATTS_TABLE_TAG, "Failed to set custom Bluetooth MAC address: %s", esp_err_to_name(ret));
     }
 }
 
@@ -917,43 +1029,43 @@ static void app_main_cc(void)
     esp_bt_controller_config_t bt_cfg = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
     ret = esp_bt_controller_init(&bt_cfg);
     if (ret) {
-        ESP_LOGE(GATTS_TABLE_TAG, "%s init controller failed: %s", __func__, esp_err_to_name(ret));
+        ESP_LOGE(GATTS_TABLE_TAG, "Failed to initialize Bluetooth controller: %s", esp_err_to_name(ret));
         return;
     }
 
     ret = esp_bt_controller_enable(ESP_BT_MODE_BLE);
     if (ret) {
-        ESP_LOGE(GATTS_TABLE_TAG, "%s enable controller failed: %s", __func__, esp_err_to_name(ret));
+        ESP_LOGE(GATTS_TABLE_TAG, "Failed to enable BLE mode: %s", esp_err_to_name(ret));
         return;
     }
 
     ret = esp_bluedroid_init();
     if (ret) {
-        ESP_LOGE(GATTS_TABLE_TAG, "%s init bluetooth failed: %s", __func__, esp_err_to_name(ret));
+        ESP_LOGE(GATTS_TABLE_TAG, "Failed to initialize Bluedroid stack: %s", esp_err_to_name(ret));
         return;
     }
 
     ret = esp_bluedroid_enable();
     if (ret) {
-        ESP_LOGE(GATTS_TABLE_TAG, "%s enable bluetooth failed: %s", __func__, esp_err_to_name(ret));
+        ESP_LOGE(GATTS_TABLE_TAG, "Failed to enable Bluedroid stack: %s", esp_err_to_name(ret));
         return;
     }
 
     ret = esp_ble_gatts_register_callback(gatts_event_handler);
     if (ret) {
-        ESP_LOGE(GATTS_TABLE_TAG, "gatts register error, error code = %x", ret);
+        ESP_LOGE(GATTS_TABLE_TAG, "Failed to register GATT server callback: %s", esp_err_to_name(ret));
         return;
     }
 
     ret = esp_ble_gap_register_callback(gap_event_handler);
     if (ret) {
-        ESP_LOGE(GATTS_TABLE_TAG, "gap register error, error code = %x", ret);
+        ESP_LOGE(GATTS_TABLE_TAG, "Failed to register Bluetooth GAP callback: %s", esp_err_to_name(ret));
         return;
     }
 
     ret = esp_ble_gatts_app_register(ESP_APP_ID);
     if (ret) {
-        ESP_LOGE(GATTS_TABLE_TAG, "gatts app register error, error code = %x", ret);
+        ESP_LOGE(GATTS_TABLE_TAG, "Failed to register GATT server app: %s", esp_err_to_name(ret));
         return;
     }
 
@@ -970,7 +1082,7 @@ static void app_main_cc(void)
 
     esp_err_t local_mtu_ret = esp_ble_gatt_set_local_mtu(500);
     if (local_mtu_ret) {
-        ESP_LOGE(GATTS_TABLE_TAG, "set local MTU failed, error code = %x", local_mtu_ret);
+        ESP_LOGE(GATTS_TABLE_TAG, "Failed to set Bluetooth MTU size: %s", esp_err_to_name(local_mtu_ret));
     }
 }
 

@@ -18,4 +18,6 @@ static inline void esp_log_buffer_hex(const char *tag, const void *buffer, uint1
     }
 }
 
+#define ESP_LOG_BUFFER_HEX(tag, buffer, buff_len) esp_log_buffer_hex((tag), (buffer), (buff_len))
+
 #endif /* __MOCK_ESP_LOG_H__ */

@@ -40,14 +40,24 @@ int main(void)
     /* 1. Connection indicator circle color mapping */
     CHECK_EQ_COLOR(pgp_ui_connection_color(PGP_STATUS_DISCONNECTED), PGP_UI_COLOR_RED);
     CHECK_EQ_COLOR(pgp_ui_connection_color(PGP_STATUS_ADV), PGP_UI_COLOR_ORANGE);
-    CHECK_EQ_COLOR(pgp_ui_connection_color(PGP_STATUS_CONNECTED), PGP_UI_COLOR_GREEN);
+    CHECK_EQ_COLOR(pgp_ui_connection_color(PGP_STATUS_CONNECTED), PGP_UI_COLOR_CYAN);
+    CHECK_EQ_COLOR(pgp_ui_connection_color(PGP_STATUS_PAIRED), PGP_UI_COLOR_GREEN);
     CHECK_EQ_COLOR(pgp_ui_connection_color(PGP_STATUS_UNKNOWN), PGP_UI_COLOR_RED);
     CHECK_EQ_COLOR(pgp_ui_connection_color((pgp_online_status_t)99), PGP_UI_COLOR_RED);
+
+    /* 1b. Connected helper distinguishes link-up states from disconnected/adv */
+    CHECK(!pgp_ui_is_connected(PGP_STATUS_DISCONNECTED));
+    CHECK(!pgp_ui_is_connected(PGP_STATUS_ADV));
+    CHECK(!pgp_ui_is_connected(PGP_STATUS_UNKNOWN));
+    CHECK(!pgp_ui_is_connected((pgp_online_status_t)99));
+    CHECK(pgp_ui_is_connected(PGP_STATUS_CONNECTED));
+    CHECK(pgp_ui_is_connected(PGP_STATUS_PAIRED));
 
     /* 2. Idle activity text & color mapping */
     CHECK_ACTIVITY(pgp_ui_idle_activity(PGP_STATUS_DISCONNECTED), "DISCONNECTED", PGP_UI_COLOR_RED);
     CHECK_ACTIVITY(pgp_ui_idle_activity(PGP_STATUS_ADV), "ADVERTISING", PGP_UI_COLOR_ORANGE);
-    CHECK_ACTIVITY(pgp_ui_idle_activity(PGP_STATUS_CONNECTED), "CONNECTED", PGP_UI_COLOR_GREEN);
+    CHECK_ACTIVITY(pgp_ui_idle_activity(PGP_STATUS_CONNECTED), "CONNECTED", PGP_UI_COLOR_CYAN);
+    CHECK_ACTIVITY(pgp_ui_idle_activity(PGP_STATUS_PAIRED), "PAIRED", PGP_UI_COLOR_GREEN);
     CHECK_ACTIVITY(pgp_ui_idle_activity(PGP_STATUS_UNKNOWN), "DISCONNECTED", PGP_UI_COLOR_RED);
     CHECK_ACTIVITY(pgp_ui_idle_activity((pgp_online_status_t)99), "DISCONNECTED", PGP_UI_COLOR_RED);
 
@@ -61,24 +71,26 @@ int main(void)
     CHECK_ACTIVITY(pgp_ui_event_activity(UI_EVT_CONNECTING, 5, PGP_STATUS_ADV),
                    "CONNECTING...", PGP_UI_COLOR_ORANGE);
 
-    CHECK_ACTIVITY(pgp_ui_event_activity(UI_EVT_CATCHING, 0, PGP_STATUS_CONNECTED),
+    CHECK_ACTIVITY(pgp_ui_event_activity(UI_EVT_CATCHING, 0, PGP_STATUS_PAIRED),
                    "CATCHING.", PGP_UI_COLOR_GREENYELLOW);
-    CHECK_ACTIVITY(pgp_ui_event_activity(UI_EVT_CATCHING, 1, PGP_STATUS_CONNECTED),
+    CHECK_ACTIVITY(pgp_ui_event_activity(UI_EVT_CATCHING, 1, PGP_STATUS_PAIRED),
                    "CATCHING..", PGP_UI_COLOR_GREENYELLOW);
-    CHECK_ACTIVITY(pgp_ui_event_activity(UI_EVT_CATCHING, 2, PGP_STATUS_CONNECTED),
+    CHECK_ACTIVITY(pgp_ui_event_activity(UI_EVT_CATCHING, 2, PGP_STATUS_PAIRED),
                    "CATCHING...", PGP_UI_COLOR_GREENYELLOW);
-    CHECK_ACTIVITY(pgp_ui_event_activity(UI_EVT_CATCHING, 9, PGP_STATUS_CONNECTED),
+    CHECK_ACTIVITY(pgp_ui_event_activity(UI_EVT_CATCHING, 9, PGP_STATUS_PAIRED),
                    "CATCHING...", PGP_UI_COLOR_GREENYELLOW);
 
     /* Non-animation events return idle status text */
     CHECK_ACTIVITY(pgp_ui_event_activity(UI_EVT_CONNECTED, 0, PGP_STATUS_CONNECTED),
-                   "CONNECTED", PGP_UI_COLOR_GREEN);
+                   "CONNECTED", PGP_UI_COLOR_CYAN);
+    CHECK_ACTIVITY(pgp_ui_event_activity(UI_EVT_PAIRED, 0, PGP_STATUS_PAIRED),
+                   "PAIRED", PGP_UI_COLOR_GREEN);
     CHECK_ACTIVITY(pgp_ui_event_activity(UI_EVT_ADV, 0, PGP_STATUS_ADV),
                    "ADVERTISING", PGP_UI_COLOR_ORANGE);
     CHECK_ACTIVITY(pgp_ui_event_activity(UI_EVT_DISCONNECTED, 0, PGP_STATUS_DISCONNECTED),
                    "DISCONNECTED", PGP_UI_COLOR_RED);
-    CHECK_ACTIVITY(pgp_ui_event_activity(UI_EVT_REFRESH, 0, PGP_STATUS_CONNECTED),
-                   "CONNECTED", PGP_UI_COLOR_GREEN);
+    CHECK_ACTIVITY(pgp_ui_event_activity(UI_EVT_REFRESH, 0, PGP_STATUS_PAIRED),
+                   "PAIRED", PGP_UI_COLOR_GREEN);
 
     /* 4. Non-overlapping 4-row layout invariants (240x135 landscape) */
     CHECK(PGP_UI_CONN_CIRCLE_R > 0);

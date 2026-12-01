@@ -353,21 +353,23 @@ int main(void)
     struct next_challenge chal2;
     memset(nonce2, 0x43, sizeof(nonce2));
     pgp_generate_next_chal(0, session_key, nonce2, &chal2);
+    CHECK(!pgp_protocol_is_paired());
     mock_reset();
     pgp_protocol_handle_write(TEST_IF, TEST_CONN, HANDLE_TO_CENTRAL, HANDLE_COMMANDS,
                               (const uint8_t *)&chal2, sizeof(chal2));
-    CHECK(pgp_protocol_get_state() == 6);
+    CHECK(pgp_protocol_get_state() == 6 && pgp_protocol_is_paired());
     CHECK(mock_ind_calls == 1 && mock_ind_len == 4 &&
           mock_ind_buf[0] == 0x04 && mock_ind_buf[2] == 0x23);
 
     /* Writes in state 6 (already paired) are ignored */
     mock_reset();
     pgp_protocol_handle_write(TEST_IF, TEST_CONN, HANDLE_TO_CENTRAL, HANDLE_COMMANDS, buf64, 20);
-    CHECK(pgp_protocol_get_state() == 6 && mock_ind_calls == 0 && mock_attr_calls == 0);
+    CHECK(pgp_protocol_get_state() == 6 && pgp_protocol_is_paired() &&
+          mock_ind_calls == 0 && mock_attr_calls == 0);
 
     /* 2. Full reconnect handshake: reset -> 3 -> 4 -> 5 -> 6 */
     pgp_protocol_reset();
-    CHECK(pgp_protocol_get_state() == 0);
+    CHECK(pgp_protocol_get_state() == 0 && !pgp_protocol_is_paired());
 
     mock_reset();
     pgp_protocol_start_pairing(TEST_IF, TEST_CONN, HANDLE_TO_CENTRAL, HANDLE_COMMANDS);
@@ -417,9 +419,10 @@ int main(void)
     CHECK(pgp_protocol_get_state() == 5 && mock_ind_calls == 0 && mock_attr_calls == 0);
 
     /* State 5 -> 6 */
+    CHECK(!pgp_protocol_is_paired());
     mock_reset();
     pgp_protocol_handle_write(TEST_IF, TEST_CONN, HANDLE_TO_CENTRAL, HANDLE_COMMANDS, buf64, 5);
-    CHECK(pgp_protocol_get_state() == 6);
+    CHECK(pgp_protocol_get_state() == 6 && pgp_protocol_is_paired());
     CHECK(mock_ind_calls == 1 && mock_ind_len == 4 &&
           mock_ind_buf[0] == 0x04 && mock_ind_buf[2] == 0x02);
 
